@@ -4,6 +4,7 @@ import { countVocabQueue, effectiveAsMet, listVocabQueue, type QueueCounts, type
 import { isVocabQueueStatus, VOCAB_QUEUE_STATUS_LABEL, VOCAB_QUEUE_STATUSES, type VocabQueueStatus } from "@/lib/types";
 import { errChain, firstLine } from "@/app/workshop/db-error";
 import { markAllQueuedCarded, setStatus } from "./actions";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +46,7 @@ const NEXT: Record<VocabQueueStatus, { status: VocabQueueStatus; label: string }
 };
 
 export default async function QueuePage({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
+  await requireSession("/queue");
   const { status: raw } = await searchParams;
   const filter: QueueFilter = raw === "all" || (raw && isVocabQueueStatus(raw)) ? (raw as QueueFilter) : "queued";
   const db = await load(filter);

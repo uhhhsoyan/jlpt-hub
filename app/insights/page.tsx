@@ -7,6 +7,7 @@ import { BrowsePanel } from "./browse";
 import { InsightCard } from "./insight-card";
 import { ReviewSheet } from "./review-sheet";
 import "./print.css";
+import { requireSession } from "@/lib/auth";
 
 // Reads the DB on every request (and searchParams); never prerendered.
 export const dynamic = "force-dynamic";
@@ -33,6 +34,7 @@ async function load(query: InsightsQuery): Promise<DbState> {
 type SearchParams = Record<string, string | string[] | undefined>;
 
 export default async function InsightsRoute({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await requireSession("/insights");
   const query = parseInsightsQuery(await searchParams);
   const db = await load(query);
   const page = db.status === "ok" ? db.page : null;

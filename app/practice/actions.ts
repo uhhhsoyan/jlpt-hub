@@ -13,6 +13,7 @@ import { deleteStoredFiles, storeFile } from "@/lib/storage";
 import { getStudySourceBySlug } from "@/lib/study-sources-db";
 import type { QuestionTag } from "@/lib/types";
 import { errChain, firstLine } from "@/app/workshop/db-error";
+import { requireActionSession } from "@/lib/auth";
 
 const MAX_IMAGES = 8;
 const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
@@ -32,6 +33,7 @@ export type CreateSessionResult = { ok: true; sessionId: string } | { ok: false;
  * filesystem is read-only/ephemeral there). See lib/storage.ts.
  */
 export async function createSession(formData: FormData): Promise<CreateSessionResult> {
+  await requireActionSession();
   const label = String(formData.get("label") ?? "").trim();
   if (!label) return { ok: false, error: "Give this session a label." };
 
@@ -175,6 +177,7 @@ export interface QuestionPatch {
 }
 
 export async function updateQuestion(questionId: string, patch: QuestionPatch): Promise<UpdateQuestionResult> {
+  await requireActionSession();
   try {
     const db = getDb();
     const [existing] = await db
@@ -206,6 +209,7 @@ export async function updateQuestion(questionId: string, patch: QuestionPatch): 
 export type ConfirmSessionResult = { ok: true } | { ok: false; error: string };
 
 export async function confirmSession(sessionId: string): Promise<ConfirmSessionResult> {
+  await requireActionSession();
   try {
     const db = getDb();
     const [session] = await db.select().from(practiceSessions).where(eq(practiceSessions.id, sessionId));
@@ -256,6 +260,7 @@ export async function confirmSession(sessionId: string): Promise<ConfirmSessionR
 
 // Bound with the row id via `deleteSession.bind(null, id)` in a <form action>.
 export async function deleteSession(sessionId: string): Promise<void> {
+  await requireActionSession();
   try {
     const db = getDb();
     const [session] = await db

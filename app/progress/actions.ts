@@ -8,6 +8,7 @@ import { setIntegrationEnabled } from "@/lib/integrations";
 import { syncWanikani, type WkSyncResult } from "@/lib/wanikani";
 import { syncBunpro, type BpSyncResult } from "@/lib/bunpro";
 import type { IntegrationSource } from "@/lib/types";
+import { requireActionSession } from "@/lib/auth";
 
 function revalidateEvidencePages() {
   revalidatePath("/progress");
@@ -16,12 +17,14 @@ function revalidateEvidencePages() {
 }
 
 export async function runWanikaniSync(): Promise<WkSyncResult> {
+  await requireActionSession();
   const result = await syncWanikani();
   if (result.ok) revalidateEvidencePages();
   return result;
 }
 
 export async function runBunproSync(): Promise<BpSyncResult> {
+  await requireActionSession();
   const result = await syncBunpro();
   if (result.ok) revalidateEvidencePages();
   return result;
@@ -40,6 +43,7 @@ export async function toggleIntegration(
   source: string,
   enabled: boolean,
 ): Promise<IntegrationActionResult> {
+  await requireActionSession();
   try {
     assertSource(source);
     await setIntegrationEnabled(source, enabled);
@@ -57,6 +61,7 @@ export async function toggleIntegration(
  * kept, so re-enabling later picks up exactly where things left off.
  */
 export async function purgeIntegration(source: string): Promise<IntegrationActionResult> {
+  await requireActionSession();
   try {
     assertSource(source);
     const db = getDb();

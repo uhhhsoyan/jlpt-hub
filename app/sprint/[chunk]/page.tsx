@@ -6,6 +6,7 @@ import { sprintSentences, items, clips, type ClipRow } from "@/lib/db/schema";
 import { errChain, firstLine } from "@/app/workshop/db-error";
 import { Trainer } from "./trainer";
 import type { SprintRow } from "./types";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +56,7 @@ export default async function SprintChunkPage({
 }: {
   params: Promise<{ chunk: string }>;
 }) {
+  await requireSession(`/sprint/${(await params).chunk}`);
   const { chunk: chunkParam } = await params;
   const chunk = Number(chunkParam);
   if (!Number.isInteger(chunk) || chunk < 0) notFound();

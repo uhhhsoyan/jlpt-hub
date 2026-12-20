@@ -5,6 +5,7 @@ import { syncWanikaniIfStale } from "@/lib/wanikani";
 import { syncBunproIfStale } from "@/lib/bunpro";
 import type { WkLevelSnapshot } from "@/lib/types";
 import { ScheduleView, type ScheduleWk } from "./schedule-view";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,7 @@ async function loadWk(): Promise<ScheduleWk> {
 }
 
 export default async function SchedulePage() {
+  await requireSession("/schedule");
   const wk = await loadWk();
   // Refresh integrations in the background when their snapshots are over an hour
   // old; runs after the response is sent, so opening the app stays instant.

@@ -17,6 +17,7 @@ import { StatusBadge } from "@/app/practice/status-badge";
 import { resolveSourceImage } from "../image";
 import { SourceArt } from "../source-art";
 import { formatMinutes, LevelBadge } from "../source-card";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +45,7 @@ async function load(slug: string): Promise<DbState> {
 }
 
 export default async function SourcePage({ params }: { params: Promise<{ slug: string }> }) {
+  await requireSession(`/sources/${(await params).slug}`);
   const { slug } = await params;
   const db = await load(slug);
   if (db.status === "not_found") notFound();

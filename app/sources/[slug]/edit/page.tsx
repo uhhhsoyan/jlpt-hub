@@ -4,10 +4,12 @@ import { blobEnabled } from "@/lib/storage";
 import { getStudySourceBySlug } from "@/lib/study-sources-db";
 import { errChain, firstLine } from "@/app/workshop/db-error";
 import { SourceForm } from "../../source-form";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export default async function EditSourcePage({ params }: { params: Promise<{ slug: string }> }) {
+  await requireSession(`/sources/${(await params).slug}/edit`);
   const { slug } = await params;
   let source;
   try {

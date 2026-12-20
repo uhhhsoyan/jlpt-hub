@@ -9,6 +9,7 @@ import { errChain, firstLine } from "@/app/workshop/db-error";
 import { DaySection } from "./_journal/day-section";
 import { JournalFilters } from "./_journal/filters";
 import { journalHref } from "./_journal/href";
+import { requireSession } from "@/lib/auth";
 
 // Reads the DB on every request (and searchParams); never prerendered.
 export const dynamic = "force-dynamic";
@@ -38,6 +39,7 @@ async function load(to: string | null, filter: ReturnType<typeof parseFeedFilter
 type SearchParams = Record<string, string | string[] | undefined>;
 
 export default async function JournalPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await requireSession("/");
   const params = await searchParams;
   const filter = parseFeedFilter(params);
   const toParam = parseDay(Array.isArray(params.to) ? params.to[0] : params.to);
