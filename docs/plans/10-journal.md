@@ -54,6 +54,11 @@ and chat would add an open-ended endpoint. So phase 0 is a login.
 Login does not protect photos: Blob URLs are public by design (decision 6). The path is
 unguessable, and that is the whole protection, as it is for practice photos today.
 
+Related, decided the same day: the Hub moves to `nihongo.uhhhsoyan.com` (Cloudflare DNS,
+DNS-only record pointing at Vercel; the `vercel.app` host keeps working), and the app will be
+rebranded away from "JLPT Hub" toward the wider Japanese journey in a separate plan (12) once
+the journal's phase 1 is in. Neither blocks this plan.
+
 ## The loop
 
 1. **Write.** Type in the app, or upload photos of a handwritten page. Optional: one line of
@@ -269,14 +274,17 @@ Photos are stored like practice photos: public Blob URLs with an unguessable pat
 
 Each is shippable alone. Phases 0 and 0b are independent and can run in parallel.
 
-- **0 — Login.** One password (`HUB_PASSWORD`), a signed session cookie (`SESSION_SECRET`,
-  HMAC), a `proxy.ts` at the project root (this Next version's name for middleware; read
-  `node_modules/next/dist/docs/01-app/01-getting-started/16-proxy.md` and the authentication
-  guide) that redirects to `/login` for everything except `/login`, `/mcp`, `/api/cron/*` and
-  static assets. The proxy is only the optimistic check: a `requireSession()` in `lib/auth.ts`
-  is called in every page, server action and route handler (including `/queue/export`), which
-  is where the docs say the real gate belongs. Update the Auth note in `SETUP.md` and the
-  `env:set` list.
+- **0 — Login (settled 2026-12-19: Better Auth).** `better-auth` with the Drizzle adapter on
+  the existing Neon database (tables `user`, `session`, `account`, `verification`), email +
+  password, one user, sign-up disabled and an owner-email hook as a second lock, a
+  `scripts/auth-create-user.mjs` seed. Env: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
+  `HUB_OWNER_EMAIL`, `AUTH_TRUSTED_ORIGINS`. A `proxy.ts` at the project root (this Next
+  version's name for middleware) does the optimistic cookie check and redirects to `/login`
+  for everything except `/login`, `/api/auth/*`, `/mcp`, `/api/cron/*` and static assets. The
+  proxy is not the gate: `requireSession()` and friends in `lib/auth.ts` are called in every
+  page, server action and route handler (including `/queue/export`), which is where the Next
+  docs say the real check belongs. Passkeys (`@better-auth/passkey`) come after the custom
+  domain, because they bind to it. Update the Auth note in `SETUP.md`.
 - **0b — Rename and model.** Two small PRs: the home-page rename from A, and `lib/models.ts`
   with every call moved to `claude-opus-5-5` with explicit effort.
 - **1 — Typed journal, end to end.** `journal_entries` and `journal_corrections`; the three
@@ -322,7 +330,7 @@ Each is shippable alone. Phases 0 and 0b are independent and can run in parallel
 | 7 | Entries per day | Any number |
 | 8 | Delete | Allowed (unlike the vocab queue): entry, corrections, photos, evidence |
 | 9 | Model | `claude-opus-5-5` everywhere, from `lib/models.ts`, explicit effort |
-| 10 | Login | Password + signed cookie; `proxy.ts` redirect plus `requireSession()` at every entry point |
+| 10 | Login | Better Auth, email + password, single user; `proxy.ts` redirect plus `requireSession()` at every entry point; passkeys after the custom domain |
 
 ## Chat (a separate plan, 11)
 
