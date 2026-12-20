@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  LOGIN_PATH,
   NAV_SECTIONS,
   SIDEBAR_COLLAPSED,
   SIDEBAR_COOKIE,
@@ -12,8 +13,9 @@ import {
   isNavHrefActive,
   type NavItem,
 } from "@/lib/nav";
+import { signOut } from "../login/actions";
 import { ThemeSwitcher } from "../theme-switcher";
-import { CloseIcon, FlagIcon, MenuIcon, NavIcon, SidebarToggleIcon } from "./icons";
+import { CloseIcon, FlagIcon, MenuIcon, NavIcon, SidebarToggleIcon, SignOutIcon } from "./icons";
 
 const SIDEBAR_ID = "app-sidebar";
 const ONE_YEAR_S = 60 * 60 * 24 * 365;
@@ -92,6 +94,15 @@ export function AppShell({ initialCollapsed, daysToExam, children }: AppShellPro
       menuButtonRef.current?.focus();
     }
   }, [drawerOpen]);
+
+  // The sign-in page stands alone: no navigation for a visitor who is not signed in.
+  if (pathname === LOGIN_PATH) {
+    return (
+      <main id="main" tabIndex={-1} className="flex-1 focus:outline-none">
+        {children}
+      </main>
+    );
+  }
 
   // Collapse applies from md up only; the mobile drawer always shows labels.
   const railOnly = (cls: string) => (collapsed ? cls : "");
@@ -196,6 +207,7 @@ export function AppShell({ initialCollapsed, daysToExam, children }: AppShellPro
         <div className="flex shrink-0 flex-col gap-0.5 border-t border-border p-2">
           {daysToExam !== null && daysToExam >= 0 && <ExamCountdown days={daysToExam} collapsed={collapsed} />}
           <ThemeSwitcher collapsed={collapsed} />
+          <SignOutButton collapsed={collapsed} />
         </div>
       </div>
 
@@ -250,6 +262,25 @@ function SidebarLink({
       </span>
       <span className={`truncate ${collapsed ? "md:sr-only" : ""}`}>{item.label}</span>
     </Link>
+  );
+}
+
+function SignOutButton({ collapsed }: { collapsed: boolean }) {
+  return (
+    <form action={signOut}>
+      <button
+        type="submit"
+        title={collapsed ? "Sign out" : undefined}
+        className={`flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs text-neutral-500 transition-colors hover:bg-neutral-200/50 hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent dark:text-neutral-400 dark:hover:bg-neutral-800/60 dark:hover:text-neutral-100 ${
+          collapsed ? "md:justify-center md:px-0" : ""
+        }`}
+      >
+        <span className="text-neutral-400 dark:text-neutral-500">
+          <SignOutIcon />
+        </span>
+        <span className={collapsed ? "md:sr-only" : ""}>Sign out</span>
+      </button>
+    </form>
   );
 }
 
