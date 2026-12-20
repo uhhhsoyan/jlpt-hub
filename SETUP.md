@@ -17,6 +17,7 @@ To add or change a value, store it on Vercel as a plain (pullable) variable in a
 ```bash
 npm run env:set -- DATABASE_URL ANTHROPIC_API_KEY      # prompts per name
 npm run env:set -- CRON_SECRET=$(openssl rand -hex 32) # inline value
+npm run env:set -- HUB_PASSWORD SESSION_SECRET=$(openssl rand -hex 32)  # the login
 npm run env:pull
 ```
 
@@ -27,6 +28,7 @@ Values that were stored as **Sensitive** on Vercel can never be read back by `en
 - **`BLOB_READ_WRITE_TOKEN`** *(optional locally)* — Vercel → Storage → the Blob store → `.env.local` tab.
 - **`WANIKANI_TOKEN`** *(optional)* — [wanikani.com/settings/personal_access_tokens](https://www.wanikani.com/settings/personal_access_tokens).
 - **`BUNPRO_API_KEY`** *(optional)* — from [bunpro.jp/settings/api](https://bunpro.jp/settings/api), enables the read-only Bunpro grammar sync (see `docs/plans/05-bunpro-sync.md`).
+- **`HUB_PASSWORD`** — the password for the app's login page; pick your own. **`SESSION_SECRET`** — any long random string (`openssl rand -hex 32`); it signs the session cookie, and changing it signs every browser out. Both are required: with either unset nobody can sign in, and `/login` names the missing one.
 - **`MCP_TOKEN`** — see "Study ledger (MCP)" below. **`CRON_SECRET`** — any random string, only used by Vercel Cron.
 - **`WHISPER_MODEL` / `WHISPER_CLI`** — local only (Listening Mine); `env:pull` overwrites `.env.local`, so put these in `.env.development.local` instead.
 
@@ -58,7 +60,7 @@ npm run lint          # eslint
 
 ## Notes / next steps
 
-- **Auth:** the generate endpoint spends API credits, so before deploying, gate the app (Vercel project → Settings → Deployment Protection → Password, or an app-level login). It's unprotected locally.
+- **Auth:** the app has its own login. Every page, server action and `/queue/export` needs a signed-in session; `/login` takes the single password in `HUB_PASSWORD` and sets a signed, httpOnly cookie (HMAC with `SESSION_SECRET`, 90 days). `proxy.ts` redirects signed-out visitors to `/login`, and `requireSession()` (`lib/auth.ts`) checks again in every page and action. Sign out is at the bottom of the sidebar. `/mcp` (`MCP_TOKEN`) and `/api/cron/*` (`CRON_SECRET`) keep their own bearer tokens and are not behind the login; static files under `public/` are public. Vercel Deployment Protection stays **off** (claude.ai cannot pass it to reach `/mcp`). Locally the login applies too, so put both vars in `.env.local`.
 - **v1.5 — vocabulary validation loop:** tokenize the N4 output (kuromoji/Sudachi) and check every word against an N4 vocab list, re-prompting on out-of-range words. Prompting alone doesn't perfectly hold the level; this makes it rigorous. Grammar-level tags stay best-effort.
 - **Later:** WaniKani progress panel (server-side token pull), and an export bridge from saved sentences into the `anki-tools` pipeline (audio + Anki cards).
 
