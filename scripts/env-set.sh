@@ -3,12 +3,13 @@
 #
 #   npm run env:set -- DATABASE_URL ANTHROPIC_API_KEY     # prompts (hidden) for each value; paste + Enter
 #   npm run env:set -- CRON_SECRET=$(openssl rand -hex 32) # value given inline
+#   VERCEL_ENVS=development npm run env:set -- BETTER_AUTH_URL=http://localhost:3000  # only some environments
 #
 # Replaces any existing copy, including "sensitive" ones that `vercel env pull` can't read back.
 # Afterwards: npm run env:pull
 set -euo pipefail
 
-ENVS=(development preview production)
+read -r -a ENVS <<< "${VERCEL_ENVS:-development preview production}"
 [ $# -gt 0 ] || { echo "usage: npm run env:set -- NAME [NAME=value ...]" >&2; exit 1; }
 
 for ARG in "$@"; do

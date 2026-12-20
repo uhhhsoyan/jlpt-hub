@@ -6,7 +6,7 @@ import { signIn, type SignInState } from "./actions";
 const INPUT =
   "w-full rounded-xl border border-neutral-300 bg-white p-2.5 text-[15px] outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 dark:border-neutral-700 dark:bg-neutral-900 dark:focus:ring-indigo-900";
 
-const INITIAL: SignInState = { error: null };
+const INITIAL: SignInState = { error: null, email: "" };
 
 export function LoginForm({ next }: { next: string }) {
   const [state, formAction, pending] = useActionState(signIn, INITIAL);
@@ -17,6 +17,24 @@ export function LoginForm({ next }: { next: string }) {
     >
       <input type="hidden" name="next" value={next} />
       <div className="flex flex-col gap-2">
+        <label htmlFor="email" className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
+          Email
+        </label>
+        <input
+          id="email"
+          name="email"
+          type="email"
+          required
+          autoFocus={!state.email}
+          autoComplete="username"
+          defaultValue={state.email}
+          key={state.email}
+          aria-invalid={state.error ? true : undefined}
+          aria-describedby={state.error ? "login-error" : undefined}
+          className={INPUT}
+        />
+      </div>
+      <div className="flex flex-col gap-2">
         <label htmlFor="password" className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
           Password
         </label>
@@ -25,7 +43,7 @@ export function LoginForm({ next }: { next: string }) {
           name="password"
           type="password"
           required
-          autoFocus
+          autoFocus={Boolean(state.email)}
           autoComplete="current-password"
           aria-invalid={state.error ? true : undefined}
           aria-describedby={state.error ? "login-error" : undefined}

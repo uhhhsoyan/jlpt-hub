@@ -1,11 +1,14 @@
+import { getSessionCookie } from "better-auth/cookies";
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, isPublicPath, loginHref, readAuthConfig, verifySessionToken } from "@/lib/auth-core";
+import { isPublicPath, loginHref } from "@/lib/auth-paths";
 
 /**
  * Optimistic login check (docs: guides/authentication, "Optimistic checks with Proxy"). It
- * only reads the cookie; the real gate is requireSession() and friends in lib/auth.ts, called
- * by every page, server action and route handler, because a matcher change or a moved server
- * action can silently drop proxy coverage.
+ * only checks that Better Auth's session cookie exists (getSessionCookie does not verify it,
+ * and no database call belongs here); the real gate is requireSession() and friends in
+ * lib/auth.ts, called by every page, server action and route handler, which validate the
+ * session against the database. A forged or stale cookie gets past this check and is stopped
+ * there; a matcher change or a moved server action can silently drop proxy coverage too.
  *
  * Signed out: a GET/HEAD is redirected to /login?next=<path>; anything else (a server action
  * POST, an export request) gets a plain 401, since redirecting a POST to the login page
@@ -14,10 +17,7 @@ import { SESSION_COOKIE, isPublicPath, loginHref, readAuthConfig, verifySessionT
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   if (isPublicPath(pathname)) return NextResponse.next();
-
-  const auth = readAuthConfig();
-  const token = request.cookies.get(SESSION_COOKIE)?.value;
-  if (auth.ok && verifySessionToken(token, auth.config.secret)) return NextResponse.next();
+  if (getSessionCookie(request)) return NextResponse.next();
 
   if (request.method === "GET" || request.method === "HEAD") {
     return NextResponse.redirect(new URL(loginHref(`${pathname}${search}`), request.url));
@@ -30,6 +30,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // Skip Next's build assets, image optimizer and the favicon before the function even runs;
-  // isPublicPath() covers the rest (public/ files, /mcp, /api/cron/*, /login).
+  // isPublicPath() covers the rest (public/ files, /mcp, /api/cron/*, /api/auth/*, /login).
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };

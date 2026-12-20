@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { readAuthConfig, safeNextPath } from "@/lib/auth-core";
+import { readAuthEnv } from "@/lib/auth-env";
+import { safeNextPath } from "@/lib/auth-paths";
 import { getSession } from "@/lib/auth";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Sign in · JLPT Hub" };
 
-// Reads the session cookie per request; never prerendered.
+// Reads the session per request; never prerendered.
 export const dynamic = "force-dynamic";
 
 /** The one public page. The shell renders it without the sidebar (app/_shell/app-shell.tsx). */
@@ -15,7 +16,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const next = safeNextPath(typeof raw === "string" ? raw : undefined);
   if (await getSession()) redirect(next);
 
-  const auth = readAuthConfig();
+  const auth = readAuthEnv();
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center gap-6 px-5 py-10 font-sans">
       <header className="flex flex-col gap-1">
@@ -28,7 +29,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
           Sign-in is not configured: set {auth.missing.map((name, i) => (
             <span key={name}>
-              {i > 0 && " and "}
+              {i > 0 && (i === auth.missing.length - 1 ? " and " : ", ")}
               <code className="font-mono">{name}</code>
             </span>
           ))}{" "}

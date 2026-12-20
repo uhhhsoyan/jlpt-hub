@@ -428,3 +428,6 @@ export const sessionFeedback = pgTable(
 );
 
 export type SessionFeedbackRow = typeof sessionFeedback.$inferSelect;
+
+// Better Auth's tables (the app login), generated; see the file's header.
+export * from "./auth-schema";

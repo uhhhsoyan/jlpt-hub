@@ -98,6 +98,6 @@ export function isSidebarCollapsed(cookieValue: string | undefined | null): bool
 /**
  * The sign-in page. It renders without the sidebar (the shell checks this path), and the
  * proxy sends signed-out visitors here. Kept in this client-safe module so app/_shell can
- * import it; lib/auth-core re-exports it for server code.
+ * import it; lib/auth-paths re-exports it for server code.
  */
 export const LOGIN_PATH = "/login";
