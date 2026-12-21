@@ -223,7 +223,7 @@ test("an insight with unresolved items only: chips keep their text, no id, param
   ]);
 });
 
-test("cards carry the journal day in the learner's zone and the source", () => {
+test("cards carry the home feed day in the learner's zone and the source", () => {
   const late: InsightRecord = { ...ROWS[0], id: "late", createdAt: new Date("2026-11-13T04:00:00Z") };
   const page = assembleInsights([late], ITEMS, NO_INSIGHTS_QUERY);
   assert.equal(page.cards[0].day, "2026-11-12");

@@ -4,11 +4,11 @@ import { NAV_SECTIONS, activeNavItem, isNavHrefActive, isSidebarCollapsed } from
 
 const activeLabel = (pathname: string) => activeNavItem(pathname)?.label ?? null;
 
-test("/ matches only the Journal", () => {
+test("/ matches only Home", () => {
   assert.equal(isNavHrefActive("/", "/"), true);
   assert.equal(isNavHrefActive("/practice", "/"), false);
   assert.equal(isNavHrefActive("/schedule", "/"), false);
-  assert.equal(activeLabel("/"), "Journal");
+  assert.equal(activeLabel("/"), "Home");
 });
 
 test("a destination matches itself and its nested routes", () => {
@@ -22,13 +22,13 @@ test("a destination matches itself and its nested routes", () => {
   assert.equal(activeLabel("/insights"), "Insights");
 });
 
-test("Insights sits right after the Journal in the Daily group", () => {
+test("Insights sits right after Home in the Daily group", () => {
   const daily = NAV_SECTIONS.find((s) => s.label === "Daily");
   assert.deepEqual(
     daily?.items.slice(0, 2).map((i) => i.href),
     ["/", "/insights"],
   );
-  // The journal at "/" never claims it, and a shared prefix is not Insights.
+  // Home at "/" never claims it, and a shared prefix is not Insights.
   assert.equal(isNavHrefActive("/insights", "/"), false);
   assert.equal(isNavHrefActive("/insightsx", "/insights"), false);
 });

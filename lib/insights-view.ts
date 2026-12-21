@@ -280,7 +280,7 @@ export interface InsightCard {
   tags: string[];
   items: CardItem[];
   source: InsightSource;
-  /** The journal day it was logged on (learner's zone; see feedDay). */
+  /** The home feed day it was logged on (learner's zone; see feedDay). */
   day: string;
   /** Why it matched `q`; absent without a search. */
   matched?: InsightMatch;

@@ -2,7 +2,7 @@ import { attemptLabel, readDoneOn, readPart, readSlips, type Slip } from "./atte
 import type { PracticeSessionStatus, QuestionTag, SessionMode, StudyActivity, VocabSighting } from "./types.ts";
 
 /**
- * The study journal (the Hub home page): every session, study-log entry, insight and queued
+ * The study feed (the Hub home page): every session, study-log entry, insight and queued
  * word, grouped by the day the work was done, newest day first. Pure (no DB, no path
  * aliases) so it unit-tests under plain `node --test`; lib/study-feed-db.ts loads the rows
  * and calls assembleStudyFeed. The result (days -> typed entries) is the seam a later

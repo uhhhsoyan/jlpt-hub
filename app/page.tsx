@@ -6,15 +6,15 @@ import { addDays, dayDiff, FEED_DAYS, isFiltered, NO_FILTER, parseDay, parseFeed
 import { syncWanikaniIfStale } from "@/lib/wanikani";
 import { syncBunproIfStale } from "@/lib/bunpro";
 import { errChain, firstLine } from "@/app/workshop/db-error";
-import { DaySection } from "./_journal/day-section";
-import { JournalFilters } from "./_journal/filters";
-import { journalHref } from "./_journal/href";
+import { DaySection } from "./_feed/day-section";
+import { FeedFilters } from "./_feed/filters";
+import { feedHref } from "./_feed/href";
 import { requireSession } from "@/lib/auth";
 
 // Reads the DB on every request (and searchParams); never prerendered.
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = { title: "Journal · JLPT Hub" };
+export const metadata: Metadata = { title: "Home · JLPT Hub" };
 
 /** Exam day (JLPT N4, US administration); the full countdown lives on /schedule and /progress. */
 const EXAM_DAY = "2026-12-06";
@@ -38,7 +38,7 @@ async function load(to: string | null, filter: ReturnType<typeof parseFeedFilter
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-export default async function JournalPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+export default async function HomePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   await requireSession("/");
   const params = await searchParams;
   const filter = parseFeedFilter(params);
@@ -56,7 +56,7 @@ export default async function JournalPage({ searchParams }: { searchParams: Prom
       <header className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-4">
           <div className="flex flex-col gap-1">
-            <h1 className="text-xl font-bold tracking-tight">Journal</h1>
+            <h1 className="text-xl font-bold tracking-tight">Home</h1>
             <p className="text-sm text-neutral-500 dark:text-neutral-400">
               What you studied, where you got stuck, what you took from it. <span className="text-neutral-400">日記。</span>
             </p>
@@ -71,7 +71,7 @@ export default async function JournalPage({ searchParams }: { searchParams: Prom
             </Link>
           )}
         </div>
-        {db.status === "ok" && <JournalFilters to={toParam && toParam < db.feed.today ? toParam : null} filter={filter} sources={db.feed.sources} />}
+        {db.status === "ok" && <FeedFilters to={toParam && toParam < db.feed.today ? toParam : null} filter={filter} sources={db.feed.sources} />}
       </header>
 
       {db.status === "missing_url" ? (
@@ -97,8 +97,8 @@ function Feed({ feed }: { feed: StudyFeed }) {
   const { window: w, today, filter } = feed;
   const range = `${shortDate(w.from)} – ${shortDate(w.to)}`;
   const newerTo = w.to < today ? addDays(w.to, FEED_DAYS) : null;
-  const newerHref = newerTo ? journalHref({ to: newerTo < today ? newerTo : null, filter }) : null;
-  const olderHref = feed.older ? journalHref({ to: feed.older, filter }) : null;
+  const newerHref = newerTo ? feedHref({ to: newerTo < today ? newerTo : null, filter }) : null;
+  const olderHref = feed.older ? feedHref({ to: feed.older, filter }) : null;
 
   return (
     <>
@@ -140,7 +140,7 @@ function EmptyState({ feed, range }: { feed: StudyFeed; range: string }) {
     return (
       <Notice muted>
         Nothing in {range} matches these filters.{" "}
-        <Link href={journalHref({ to: feed.window.to < feed.today ? feed.window.to : null, filter: NO_FILTER })} className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400">
+        <Link href={feedHref({ to: feed.window.to < feed.today ? feed.window.to : null, filter: NO_FILTER })} className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400">
           Clear filters
         </Link>
       </Notice>

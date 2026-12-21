@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { shortDate } from "@/lib/study-feed";
 import { insightsHref, type InsightsQuery, type SheetGroup } from "@/lib/insights-view";
-import { journalDayHref } from "./insight-card";
+import { feedDayHref } from "./insight-card";
 
 /**
  * The selection as a compact review sheet: one section per grammar point (headword, reading,
@@ -44,7 +44,7 @@ export function ReviewSheet({ groups, query, title }: { groups: SheetGroup[]; qu
                   {card.text}
                 </p>
                 <p className="mt-0.5 text-xs text-neutral-400">
-                  <Link href={journalDayHref(card.day)} className="hover:underline">
+                  <Link href={feedDayHref(card.day)} className="hover:underline">
                     {shortDate(card.day)}
                   </Link>
                   {also.length > 0 && (

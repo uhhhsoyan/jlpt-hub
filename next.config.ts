@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     // /sources checks public/sources/<slug>.{jpg,png,webp} at request time (app/sources/image.ts),
     // not just through the CDN.
-    // The journal (/) shows the same covers as thumbnails.
+    // The home feed (/) shows the same covers as thumbnails.
     "/": ["./public/sources/**/*"],
     "/sources": ["./public/sources/**/*"],
     "/sources/*": ["./public/sources/**/*"],

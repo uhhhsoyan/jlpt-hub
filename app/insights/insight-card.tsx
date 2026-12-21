@@ -2,9 +2,9 @@ import Link from "next/link";
 import { NO_FILTER, shortDate } from "@/lib/study-feed";
 import { hasTag, insightsHref, withTag, type InsightCard as Card, type InsightsQuery } from "@/lib/insights-view";
 import type { InsightMatch } from "@/lib/insight-match";
-import { InsightText } from "@/app/_journal/entries";
-import { TagChips } from "@/app/_journal/session-entry";
-import { journalHref } from "@/app/_journal/href";
+import { InsightText } from "@/app/_feed/entries";
+import { TagChips } from "@/app/_feed/session-entry";
+import { feedHref } from "@/app/_feed/href";
 
 /** Only insights past this start clamped here: this page is for reading. */
 const CARD_CLAMP_CHARS = 700;
@@ -17,9 +17,9 @@ const MATCH_LABEL: Record<InsightMatch, { label: string; title: string }> = {
 
 const SOURCE_LABEL: Record<string, string> = { hub: "logged in the Hub", "claude-code": "from Claude Code", import: "imported" };
 
-/** The journal day the insight was logged on, scrolled to that day. */
-export function journalDayHref(day: string): string {
-  return `${journalHref({ to: day, filter: NO_FILTER })}#day-${day}`;
+/** The home feed day the insight was logged on, scrolled to that day. */
+export function feedDayHref(day: string): string {
+  return `${feedHref({ to: day, filter: NO_FILTER })}#day-${day}`;
 }
 
 export function InsightCard({ card, query }: { card: Card; query: InsightsQuery }) {
@@ -27,7 +27,7 @@ export function InsightCard({ card, query }: { card: Card; query: InsightsQuery 
   return (
     <article className="flex flex-col gap-2.5 rounded-xl border border-neutral-200 bg-white px-4 py-3.5 dark:border-neutral-800 dark:bg-neutral-900">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
-        <Link href={journalDayHref(card.day)} title="Open this day in the Journal" className="font-semibold hover:text-indigo-600 hover:underline dark:hover:text-indigo-300">
+        <Link href={feedDayHref(card.day)} title="Open this day on Home" className="font-semibold hover:text-indigo-600 hover:underline dark:hover:text-indigo-300">
           {shortDate(card.day)}
         </Link>
         {card.source !== "claude-ai" && <span>· {SOURCE_LABEL[card.source] ?? card.source}</span>}
