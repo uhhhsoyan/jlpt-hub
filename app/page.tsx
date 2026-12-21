@@ -58,7 +58,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           <div className="flex flex-col gap-1">
             <h1 className="text-xl font-bold tracking-tight">Home</h1>
             <p className="text-sm text-neutral-500 dark:text-neutral-400">
-              What you studied, where you got stuck, what you took from it. <span className="text-neutral-400">日記。</span>
+              What you studied, where you got stuck, what you took from it. <span className="text-neutral-400">記録。</span>
             </p>
           </div>
           {daysToExam !== null && daysToExam >= 0 && (
