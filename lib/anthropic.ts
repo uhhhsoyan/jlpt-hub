@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { DEFAULT_MODEL } from "@/lib/models";
 import type { GeneratedSentence } from "@/lib/types";
 
 /** Reused across calls; constructed lazily so a missing key doesn't break the build. */
@@ -7,8 +8,6 @@ function getClient(): Anthropic {
   if (!_client) _client = new Anthropic(); // reads ANTHROPIC_API_KEY from env
   return _client;
 }
-
-const MODEL = "claude-opus-4-8";
 
 const SYSTEM_PROMPT = `You are a Japanese sentence coach for a learner studying JLPT N5 and N4 simultaneously (N4 exam December 2026). Their aim is to build sentences they would actually say or think in daily life, then study them.
 
@@ -96,11 +95,11 @@ const OUTPUT_SCHEMA = {
 
 export async function generateSentence(englishInput: string): Promise<GeneratedSentence> {
   const res = await getClient().messages.create({
-    model: MODEL,
+    model: DEFAULT_MODEL,
     max_tokens: 4096,
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: englishInput }],
-    output_config: { format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
+    output_config: { effort: "medium", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
   });
 
   const block = res.content.find((b) => b.type === "text");

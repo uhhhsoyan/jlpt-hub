@@ -11,6 +11,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { neon } from "@neondatabase/serverless";
 import Anthropic from "@anthropic-ai/sdk";
+import { DEFAULT_MODEL } from "../lib/models.ts";
 
 const sql = neon(process.env.DATABASE_URL);
 const catalog = JSON.parse(
@@ -97,7 +98,7 @@ ${items.map((i) => `${i.headword} · ${i.level} · ${i.meaning}`).join("\n")}`;
 
 const client = new Anthropic();
 const res = await client.messages.create({
-  model: "claude-opus-4-8",
+  model: DEFAULT_MODEL,
   max_tokens: 8192,
   messages: [{ role: "user", content: prompt }],
   output_config: { format: { type: "json_schema", schema: SCHEMA } },
