@@ -6,6 +6,7 @@ import { Furigana } from "@/app/furigana";
 import { LevelBadge } from "./level-badge";
 import { remove } from "./actions";
 import { errChain, firstLine } from "./db-error";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,7 @@ async function loadSaved(): Promise<DbState> {
 }
 
 export default async function WorkshopPage() {
+  await requireSession("/workshop");
   const db = await loadSaved();
 
   return (

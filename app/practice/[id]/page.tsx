@@ -15,6 +15,7 @@ import { errChain, firstLine } from "@/app/workshop/db-error";
 import { StatusBadge } from "../status-badge";
 import { QuestionCard } from "./question-card";
 import { ConfirmButton } from "./confirm-button";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -106,6 +107,7 @@ export default async function PracticeSessionPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  await requireSession(`/practice/${(await params).id}`);
   const { id } = await params;
   const db = await loadSession(id);
 

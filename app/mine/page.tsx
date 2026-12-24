@@ -4,6 +4,7 @@ import { clips, type ClipRow } from "@/lib/db/schema";
 import { MineForm } from "./mine-form";
 import { removeClip } from "./actions";
 import { errChain, firstLine } from "@/app/workshop/db-error";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +27,7 @@ async function loadClips(): Promise<DbState> {
 }
 
 export default async function MinePage() {
+  await requireSession("/mine");
   const db = await loadClips();
 
   return (

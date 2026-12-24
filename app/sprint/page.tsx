@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { sprintChunks } from "@/lib/db/schema";
 import { errChain, firstLine } from "@/app/workshop/db-error";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -90,6 +91,7 @@ async function loadDecks(): Promise<DbState> {
 }
 
 export default async function SprintPage() {
+  await requireSession("/sprint");
   const db = await loadDecks();
 
   return (

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { SOURCE_COLORS } from "@/lib/study-sources";
 import { loadStudySources } from "@/lib/study-sources-db";
 import { SourceForm } from "../source-form";
+import { requireSession } from "@/lib/auth";
 
 // Reads the catalog size per request to pick the starting colour; never prerendered.
 export const dynamic = "force-dynamic";
@@ -17,6 +18,7 @@ async function nextColor(): Promise<string> {
 }
 
 export default async function NewSourcePage() {
+  await requireSession("/sources/new");
   const initialColor = await nextColor();
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-10 font-sans">

@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { observations, sprintChunks } from "@/lib/db/schema";
 import { errChain, firstLine } from "@/app/workshop/db-error";
+import { requireActionSession } from "@/lib/auth";
 
 export type RecordRecallResult = { ok: true } | { ok: false; error: string };
 
@@ -14,6 +15,7 @@ export async function recordRecall(
   chunk: number,
   correct: boolean,
 ): Promise<RecordRecallResult> {
+  await requireActionSession();
   try {
     await getDb()
       .insert(observations)
@@ -38,6 +40,7 @@ export type MarkChunkListenedResult = { ok: true } | { ok: false; error: string 
 
 /** Called once per completed unshuffled pass through a deck's Listen playlist. */
 export async function markChunkListened(chunk: number): Promise<MarkChunkListenedResult> {
+  await requireActionSession();
   try {
     await getDb()
       .insert(sprintChunks)

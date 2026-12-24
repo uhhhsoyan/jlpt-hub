@@ -5,6 +5,7 @@ import { getMasteryMap, type MasteryEntry } from "@/lib/mastery";
 import { errChain, firstLine } from "@/app/workshop/db-error";
 import { LibraryView } from "./library-view";
 import type { LibraryItem } from "./types";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -55,6 +56,7 @@ async function loadItems(): Promise<DbState> {
 }
 
 export default async function LibraryPage() {
+  await requireSession("/library");
   const db = await loadItems();
 
   return (

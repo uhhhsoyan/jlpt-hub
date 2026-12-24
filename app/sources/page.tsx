@@ -5,6 +5,7 @@ import { EMPTY_STATS, getSourceStats, loadStudySources, type SourceStats } from 
 import { STUDY_SOURCE_KIND_LABEL, type StudySourceKind } from "@/lib/types";
 import { errChain, firstLine } from "@/app/workshop/db-error";
 import { SourceCard } from "./source-card";
+import { requireSession } from "@/lib/auth";
 
 // Reads the DB and the filesystem (public/sources) on every request; never prerendered.
 export const dynamic = "force-dynamic";
@@ -41,6 +42,7 @@ function groupByKind(sources: StudySourceRow[]): { kind: StudySourceKind; source
 }
 
 export default async function SourcesPage() {
+  await requireSession("/sources");
   const db = await load();
 
   return (

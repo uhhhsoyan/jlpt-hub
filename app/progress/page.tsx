@@ -15,6 +15,7 @@ import { WeakPoints } from "./weak-points";
 import { RootCauses, type RootCausesData } from "./root-causes";
 import { EvidenceVolume, type EvidenceWeekData } from "./evidence-volume";
 import { MemoryLink } from "./memory-link";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -158,6 +159,7 @@ async function loadIntegrations(): Promise<IntegrationState[]> {
 }
 
 export default async function ProgressPage() {
+  await requireSession("/progress");
   const [db, weakItems, rootCauses, integrations] = await Promise.all([
     loadDashboard(),
     loadWeakItems(),

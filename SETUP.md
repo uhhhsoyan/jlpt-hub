@@ -27,6 +27,7 @@ Values that were stored as **Sensitive** on Vercel can never be read back by `en
 - **`BLOB_READ_WRITE_TOKEN`** *(optional locally)* — Vercel → Storage → the Blob store → `.env.local` tab.
 - **`WANIKANI_TOKEN`** *(optional)* — [wanikani.com/settings/personal_access_tokens](https://www.wanikani.com/settings/personal_access_tokens).
 - **`BUNPRO_API_KEY`** *(optional)* — from [bunpro.jp/settings/api](https://bunpro.jp/settings/api), enables the read-only Bunpro grammar sync (see `docs/plans/05-bunpro-sync.md`).
+- **`BETTER_AUTH_SECRET`**, **`BETTER_AUTH_URL`**, **`HUB_OWNER_EMAIL`**, **`AUTH_TRUSTED_ORIGINS`** — the login; see "Auth" below.
 - **`MCP_TOKEN`** — see "Study ledger (MCP)" below. **`CRON_SECRET`** — any random string, only used by Vercel Cron.
 - **`WHISPER_MODEL` / `WHISPER_CLI`** — local only (Listening Mine); `env:pull` overwrites `.env.local`, so put these in `.env.development.local` instead.
 
@@ -56,9 +57,57 @@ npx tsc --noEmit      # typecheck
 npm run lint          # eslint
 ```
 
+## Auth
+
+The app has its own login: [Better Auth](https://www.better-auth.com) with email + password, for
+one user. Every page, server action and `/queue/export` needs a signed-in session. `proxy.ts`
+sends signed-out visitors to `/login` (it only checks that the session cookie exists), and
+`requireSession()` / `requireActionSession()` / `requireRouteSession()` (`lib/auth.ts`) validate
+the session against the database in every page, action and route. Sessions live in the
+`session` table for 30 days, refreshed daily while you use the app, with a 5-minute signed
+cookie cache in front. Sign out is at the bottom of the sidebar; it deletes that session row.
+
+There is no sign-up: `disableSignUp` is on, and a database hook refuses any user whose email is
+not `HUB_OWNER_EMAIL` (`lib/auth-instance.ts`).
+
+**Env** (all but the last are required; with any unset nobody can sign in, and `/login` names
+the missing ones):
+
+- **`BETTER_AUTH_SECRET`** — signs Better Auth's cookies. `openssl rand -base64 32`.
+- **`BETTER_AUTH_URL`** — this environment's public origin, no trailing slash:
+  `http://localhost:3000` in development, the production host in production and preview.
+- **`HUB_OWNER_EMAIL`** — the one account allowed to exist.
+- **`AUTH_TRUSTED_ORIGINS`** *(optional)* — more origins allowed to call `/api/auth/*`, comma
+  separated (the `vercel.app` host next to a custom domain). `BETTER_AUTH_URL` is always trusted.
+
+**First time** (and on a fresh database):
+
+```bash
+npm run env:set -- BETTER_AUTH_SECRET=$(openssl rand -base64 32) HUB_OWNER_EMAIL \
+  BETTER_AUTH_URL=https://jlpt-hub-gules.vercel.app AUTH_TRUSTED_ORIGINS=https://jlpt-hub-gules.vercel.app
+VERCEL_ENVS=development npm run env:set -- BETTER_AUTH_URL=http://localhost:3000
+npm run env:pull
+npm run db:push            # creates the user, session, account and verification tables
+npm run auth:create-user   # prompts (hidden) for the owner's password, min 12 characters
+```
+
+`auth:create-user` builds the same Better Auth instance with sign-up switched on and calls
+`signUpEmail` server-side; any email other than `HUB_OWNER_EMAIL` is refused. To change the
+password, delete the user row (its account and sessions cascade) and run it again.
+
+**Rotating the secret:** `npm run env:set -- BETTER_AUTH_SECRET=$(openssl rand -base64 32)`,
+`npm run env:pull`, redeploy. Every browser is signed out (cookies no longer verify); the
+password is unaffected. To end sessions without rotating, `delete from "session";`.
+
+**Not behind the login:** `/mcp` (`MCP_TOKEN`) and `/api/cron/*` (`CRON_SECRET`) keep their own
+bearer tokens; `/api/auth/*` are Better Auth's endpoints; static files under `public/` are
+public. Vercel Deployment Protection stays **off** (claude.ai cannot pass it to reach `/mcp`).
+
+**Later:** passkeys (Better Auth's passkey plugin) come after the move to the custom domain,
+since a passkey is bound to the domain it was created on.
+
 ## Notes / next steps
 
-- **Auth:** the generate endpoint spends API credits, so before deploying, gate the app (Vercel project → Settings → Deployment Protection → Password, or an app-level login). It's unprotected locally.
 - **v1.5 — vocabulary validation loop:** tokenize the N4 output (kuromoji/Sudachi) and check every word against an N4 vocab list, re-prompting on out-of-range words. Prompting alone doesn't perfectly hold the level; this makes it rigorous. Grammar-level tags stay best-effort.
 - **Later:** WaniKani progress panel (server-side token pull), and an export bridge from saved sentences into the `anki-tools` pipeline (audio + Anki cards).
 

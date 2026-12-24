@@ -10,6 +10,7 @@ import { isHexColor, parseAliases, slugify, SOURCE_COLORS } from "@/lib/study-so
 import { createStudySource, updateStudySource, type StudySourceFields } from "@/lib/study-sources-db";
 import { STUDY_SOURCE_KINDS, type StudySourceKind } from "@/lib/types";
 import { errChain, firstLine } from "@/app/workshop/db-error";
+import { requireActionSession } from "@/lib/auth";
 
 export type SourceActionResult = { ok: true; slug: string } | { ok: false; error: string };
 
@@ -83,6 +84,7 @@ function revalidateSources(slug: string): void {
  * tools and URLs use them — so a collision is reported rather than suffixed silently.
  */
 export async function createSource(formData: FormData): Promise<SourceActionResult> {
+  await requireActionSession();
   const parsed = readFields(formData);
   if (!parsed.ok) return parsed;
   const slug = slugify(parsed.fields.name, `source-${randomUUID().slice(0, 8)}`);
@@ -113,6 +115,7 @@ function isOwnStoredImage(url: string): boolean {
  * on every upload and no CDN cache serves the old photo; the previous upload is deleted.
  */
 export async function updateSource(id: string, formData: FormData): Promise<SourceActionResult> {
+  await requireActionSession();
   const parsed = readFields(formData);
   if (!parsed.ok) return parsed;
   try {

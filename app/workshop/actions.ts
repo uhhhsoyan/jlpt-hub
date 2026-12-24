@@ -7,12 +7,14 @@ import { sentences } from "@/lib/db/schema";
 import { generateSentence } from "@/lib/anthropic";
 import type { GeneratedSentence, StudyLevel } from "@/lib/types";
 import { errChain, firstLine } from "./db-error";
+import { requireActionSession } from "@/lib/auth";
 
 export type GenerateResult =
   | { ok: true; data: GeneratedSentence }
   | { ok: false; error: string };
 
 export async function generate(englishInput: string): Promise<GenerateResult> {
+  await requireActionSession();
   const input = englishInput.trim();
   if (!input) return { ok: false, error: "Type something in English first." };
   try {
@@ -30,6 +32,7 @@ export async function save(
   data: GeneratedSentence,
   level: StudyLevel,
 ): Promise<SaveResult> {
+  await requireActionSession();
   const version = data.versions.find((v) => v.level === level);
   if (!version) return { ok: false, error: `No ${level} version to save.` };
   try {
@@ -59,6 +62,7 @@ export async function save(
 
 // Bound with the row id via `remove.bind(null, id)` in a <form action>.
 export async function remove(id: string): Promise<void> {
+  await requireActionSession();
   try {
     await getDb().delete(sentences).where(eq(sentences.id, id));
     revalidatePath("/workshop");

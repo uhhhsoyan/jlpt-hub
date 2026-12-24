@@ -9,6 +9,7 @@ import { NewSessionForm, type SourceOption } from "./new-session-form";
 import { StatusBadge } from "./status-badge";
 import { WeakPointsPanel } from "./weak-points-panel";
 import { deleteSession } from "./actions";
+import { requireSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -97,6 +98,7 @@ async function loadSourceOptions(): Promise<SourceOption[]> {
 }
 
 export default async function PracticePage() {
+  await requireSession("/practice");
   const [db, weakItems, sources] = await Promise.all([loadSessions(), loadWeakItems(), loadSourceOptions()]);
 
   return (

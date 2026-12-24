@@ -8,12 +8,14 @@ import { getDb } from "@/lib/db";
 import { clips } from "@/lib/db/schema";
 import { mineVideo, MineError, type MinedSegment } from "@/lib/mine";
 import { errChain, firstLine } from "@/app/workshop/db-error";
+import { requireActionSession } from "@/lib/auth";
 
 export type MineResponse =
   | { ok: true; videoId: string; title: string; url: string; segments: MinedSegment[] }
   | { ok: false; error: string };
 
 export async function mine(url: string): Promise<MineResponse> {
+  await requireActionSession();
   try {
     const r = await mineVideo(url.trim());
     return { ok: true, ...r };
@@ -36,6 +38,7 @@ export async function saveClips(
   sourceLabel: string,
   items: ClipToSave[],
 ): Promise<SaveResponse> {
+  await requireActionSession();
   const clean = items.filter((c) => c.japanese.trim().length > 0);
   if (clean.length === 0) return { ok: false, error: "No clips selected." };
   try {
@@ -64,6 +67,7 @@ export async function saveClips(
 }
 
 export async function removeClip(id: string, audioUrl: string): Promise<void> {
+  await requireActionSession();
   try {
     await getDb().delete(clips).where(eq(clips.id, id));
     revalidatePath("/mine");
