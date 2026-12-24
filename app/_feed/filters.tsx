@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { FeedFilter, FeedModeFilter, FeedSource } from "@/lib/study-feed";
-import { journalHref } from "./href";
+import { feedHref } from "./href";
 
 const MODES: { mode: FeedModeFilter; label: string }[] = [
   { mode: "all", label: "All" },
@@ -19,8 +19,8 @@ const pill = (active: boolean) =>
  * Filters as plain links (server-rendered, shareable): mode, misses only, and a source row
  * listing the sources seen in this window. Changing a filter keeps the window.
  */
-export function JournalFilters({ to, filter, sources }: { to: string | null; filter: FeedFilter; sources: FeedSource[] }) {
-  const href = (patch: Partial<FeedFilter>) => journalHref({ to, filter: { ...filter, ...patch } });
+export function FeedFilters({ to, filter, sources }: { to: string | null; filter: FeedFilter; sources: FeedSource[] }) {
+  const href = (patch: Partial<FeedFilter>) => feedHref({ to, filter: { ...filter, ...patch } });
   // Keep a source chip for the active filter even when the window has nothing from it.
   const chips = filter.source && !sources.some((s) => s.slug === filter.source) ? [...sources, { slug: filter.source, name: filter.source }] : sources;
   return (

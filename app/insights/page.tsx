@@ -106,7 +106,7 @@ function Selection({ page }: { page: InsightsPage }) {
         </details>
       </div>
 
-      {/* Sticks under the mobile top bar (top of the viewport on desktop), like the journal's day headers. */}
+      {/* Sticks under the mobile top bar (top of the viewport on desktop), like the home feed's day headers. */}
       <div
         data-print-hide
         className="sticky top-(--app-topbar-h) z-[5] -mx-5 flex items-center justify-between gap-3 border-b border-neutral-200 bg-neutral-50/90 px-5 py-2 backdrop-blur dark:border-neutral-800 dark:bg-neutral-950/90"

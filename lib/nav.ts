@@ -5,7 +5,7 @@
  */
 
 export type NavIconName =
-  | "journal"
+  | "home"
   | "insights"
   | "practice"
   | "queue"
@@ -37,7 +37,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
   {
     label: "Daily",
     items: [
-      { href: "/", label: "Journal", icon: "journal" },
+      { href: "/", label: "Home", icon: "home" },
       { href: "/insights", label: "Insights", icon: "insights" },
       { href: "/practice", label: "Practice", icon: "practice" },
       { href: "/queue", label: "Vocab queue", icon: "queue" },

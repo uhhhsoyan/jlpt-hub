@@ -1,13 +1,13 @@
 import type { FeedFilter } from "@/lib/study-feed";
 
-export interface JournalQuery {
+export interface FeedQuery {
   /** Newest day of the window; null = today. */
   to: string | null;
   filter: FeedFilter;
 }
 
-/** The journal URL for a window and filter set; defaults are left out so "/" stays "/". */
-export function journalHref({ to, filter }: JournalQuery): string {
+/** The home feed URL for a window and filter set; defaults are left out so "/" stays "/". */
+export function feedHref({ to, filter }: FeedQuery): string {
   const p = new URLSearchParams();
   if (to) p.set("to", to);
   if (filter.source) p.set("source", filter.source);

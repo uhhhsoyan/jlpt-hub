@@ -40,7 +40,7 @@ export default async function RootLayout({
   // flash, and no hydration mismatch on the toggle. Every route is dynamic already, so the
   // cookie read doesn't cost a static page. Never touches the database.
   const collapsed = isSidebarCollapsed((await cookies()).get(SIDEBAR_COOKIE)?.value);
-  // Same calendar day the journal uses (learner's zone). The layout persists across client
+  // Same calendar day the home feed uses (learner's zone). The layout persists across client
   // navigations, so this refreshes on a full load.
   const daysToExam = dayDiff(feedDay(new Date()), EXAM_DATE_ISO);
 

@@ -25,10 +25,10 @@ function Svg({ children, className = "size-[18px]" }: { children: ReactNode; cla
 }
 
 const NAV_PATHS: Record<NavIconName, ReactNode> = {
-  journal: (
+  home: (
     <>
-      <rect x="5" y="3" width="14" height="18" rx="2" />
-      <path d="M9 3v18M12.5 8H16M12.5 12H16" />
+      <path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8.5Z" />
+      <path d="M10 20v-5h4v5" />
     </>
   ),
   insights: (

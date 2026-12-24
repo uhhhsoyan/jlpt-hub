@@ -42,7 +42,7 @@ type OlderRow = Record<string, unknown> & { bare: string | Date | null; timed: s
 const asDate = (v: string | Date | null): Date | null => (v == null ? null : new Date(v));
 
 /**
- * The study journal for one window of days: SELECTs only, six queries in parallel whatever
+ * The study feed for one window of days: SELECTs only, six queries in parallel whatever
  * the window holds (sessions, their attempts, study log, insights, vocab queue, and the
  * newest activity before the window for the "older" link). Attempts carry only what the
  * feed renders: the stem for misses (trimmed), never choices or explanations. Assembly,
