@@ -2,7 +2,7 @@
   "mcpServers": {
     "study-ledger": {
       "type": "http",
-      "url": "https://jlpt-hub-gules.vercel.app/mcp",
+      "url": "https://nihongo.uhhhsoyan.com/mcp",
       "headers": {
         "Authorization": "Bearer ${MCP_TOKEN}"
       }
