@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { DEFAULT_MODEL } from "@/lib/models";
 import type { ExtractedQuestion } from "@/lib/types";
 
 /** Reused across calls; constructed lazily so a missing key doesn't break the build. */
@@ -7,8 +8,6 @@ function getClient(): Anthropic {
   if (!_client) _client = new Anthropic(); // reads ANTHROPIC_API_KEY from env
   return _client;
 }
-
-const MODEL = "claude-opus-4-8";
 
 const SUPPORTED_MEDIA_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -129,11 +128,11 @@ export async function extractQuestions(
   ];
 
   const res = await getClient().messages.create({
-    model: MODEL,
+    model: DEFAULT_MODEL,
     max_tokens: 16000,
     system: systemPrompt(),
     messages: [{ role: "user", content }],
-    output_config: { format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
+    output_config: { effort: "medium", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
   });
 
   const block = res.content.find((b) => b.type === "text");

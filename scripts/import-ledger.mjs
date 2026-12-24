@@ -27,6 +27,7 @@ import { neon } from "@neondatabase/serverless";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_MODEL } from "../lib/models.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -35,7 +36,6 @@ const csvArg = args.find((a) => !a.startsWith("--"));
 const csvPath = resolve(csvArg ?? join(root, "data", "import", "jlpt_500_ledger.csv"));
 const cachePath = join(dirname(csvPath), "ledger-tags.json");
 const SOURCE_NAME = "Shin Nihongo 500 Mon N4-N5";
-const MODEL = "claude-opus-4-8"; // same model as lib/anthropic.ts
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -226,7 +226,7 @@ if (toMap.length > 0 && useClaude) {
     console.error("ANTHROPIC_API_KEY is not set (expected in .env.local); rerun with --no-claude to skip mapping.");
     process.exit(1);
   }
-  console.log(`Mapping ${toMap.length} label(s) to library items with ${MODEL} (${Object.keys(cache).length} cached)…`);
+  console.log(`Mapping ${toMap.length} label(s) to library items with ${DEFAULT_MODEL} (${Object.keys(cache).length} cached)…`);
   const inventory = itemRows
     .map((r) => (r.kind === "vocab" ? `vocab|${r.headword}|${r.reading}|${r.meaning}` : `${r.kind}|${r.headword}|${r.meaning}`))
     .join("\n");
@@ -293,7 +293,7 @@ Return every label you were given, in the same order, with its number "n" and th
       })
       .join("\n");
     const res = await client.messages.create({
-      model: MODEL,
+      model: DEFAULT_MODEL,
       max_tokens: 8192,
       system,
       messages: [{ role: "user", content: userText }],
