@@ -84,7 +84,7 @@ the missing ones):
 
 ```bash
 npm run env:set -- BETTER_AUTH_SECRET=$(openssl rand -base64 32) HUB_OWNER_EMAIL \
-  BETTER_AUTH_URL=https://jlpt-hub-gules.vercel.app AUTH_TRUSTED_ORIGINS=https://jlpt-hub-gules.vercel.app
+  BETTER_AUTH_URL=https://nihongo.uhhhsoyan.com AUTH_TRUSTED_ORIGINS=https://nihongo.uhhhsoyan.com,https://jlpt-hub-gules.vercel.app
 VERCEL_ENVS=development npm run env:set -- BETTER_AUTH_URL=http://localhost:3000
 npm run env:pull
 npm run db:push            # creates the user, session, account and verification tables
