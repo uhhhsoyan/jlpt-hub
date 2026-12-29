@@ -17,6 +17,8 @@ import {
   windowBounds,
   zoneDayStart,
   type FeedInsightRow,
+  type FeedJournalEntry,
+  type FeedJournalRow,
   type FeedQuestionRow,
   type FeedQueueRow,
   type FeedRows,
@@ -79,6 +81,17 @@ const log = (id: string, takenAt: Date, extra: Partial<FeedStudyLogRow> = {}): F
   takenAt,
   createdAt: utc("2026-11-12T23:00:00.000Z"),
   source: SATORI,
+  ...extra,
+});
+
+const journal = (id: string, entryDate: string, extra: Partial<FeedJournalRow> = {}): FeedJournalRow => ({
+  id,
+  entryDate,
+  medium: "typed",
+  status: "revealed",
+  firstLine: "昨日は雨が降りました。",
+  counts: { total: 3, selfFixed: 1 },
+  createdAt: utc(`${entryDate}T20:00:00.000Z`),
   ...extra,
 });
 
@@ -334,6 +347,7 @@ test("day summary: closed-book score only, graded across all, minutes, distinct 
     words: 1,
     minutes: 20,
     insights: 0,
+    journal: 0,
   });
   const lessonOnly = assemble({ sessions: [session("l", "2026-11-05")], questions: [q("l", 1, true)] });
   assert.equal(lessonOnly.days[0].summary.closedBook, null);
@@ -383,4 +397,40 @@ test("filters: mode and source narrow to sessions; misses-only keeps days with a
     ["2026-11-05", ["session"]],
   ]);
   assert.equal(misses.windowHasRows, true);
+});
+
+const entryId = (e: { kind: string; id?: string }) => (e.kind === "words" ? "" : (e.id ?? ""));
+
+test("journal entries: on their entry date, drafts left out, ordered with the day's activity, counted", () => {
+  const feed = assemble({
+    sessions: [session("s", "2026-11-14", { takenAt: utc("2026-11-14T18:00:00.000Z") })],
+    journal: [
+      journal("j1", "2026-11-14", { createdAt: utc("2026-11-14T22:00:00.000Z"), counts: { total: 2, selfFixed: 2 } }),
+      journal("j0", "2026-11-14", { createdAt: utc("2026-11-14T17:00:00.000Z"), status: "hints" }),
+      journal("draft", "2026-11-14", { status: "draft" }),
+      // entryDate is the learner's day already: a late-evening entry stays on it, not the UTC day.
+      journal("late", "2026-11-15", { createdAt: utc("2026-11-16T06:30:00.000Z"), status: "closed" }),
+      journal("old", "2026-10-01"),
+    ],
+  });
+  const day14 = feed.days.find((d) => d.day === "2026-11-14");
+  assert.deepEqual(day14?.entries.map(entryId), ["j0", "s", "j1"]);
+  assert.equal(day14?.summary.journal, 2);
+  const j1 = day14?.entries.find((e): e is FeedJournalEntry => e.kind === "journal" && e.id === "j1");
+  assert.deepEqual(
+    j1 && { corrections: j1.corrections, selfFixed: j1.selfFixed, medium: j1.medium, firstLine: j1.firstLine },
+    { corrections: 2, selfFixed: 2, medium: "typed", firstLine: "昨日は雨が降りました。" },
+  );
+  assert.deepEqual(feed.days.find((d) => d.day === "2026-11-15")?.entries.map(entryId), ["late"]);
+  assert.ok(!feed.days.some((d) => d.entries.some((e) => entryId(e) === "draft" || entryId(e) === "old")));
+});
+
+test("journal entries alone fill a window and drop out under a source or mode filter", () => {
+  const only = assemble({ journal: [journal("j", "2026-11-12")] });
+  assert.equal(only.windowHasRows, true);
+  assert.deepEqual(only.days.map((d) => d.day), ["2026-11-12"]);
+  const drafts = assemble({ journal: [journal("d", "2026-11-12", { status: "draft" })] });
+  assert.equal(drafts.windowHasRows, false);
+  const narrowed = assemble({ journal: [journal("j", "2026-11-12")] }, { source: null, mode: "practice", missesOnly: false });
+  assert.deepEqual(narrowed.days, []);
 });

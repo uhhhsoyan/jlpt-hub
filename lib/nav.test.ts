@@ -22,12 +22,15 @@ test("a destination matches itself and its nested routes", () => {
   assert.equal(activeLabel("/insights"), "Insights");
 });
 
-test("Insights sits right after Home in the Daily group", () => {
+test("Journal, then Insights, sit right after Home in the Daily group", () => {
   const daily = NAV_SECTIONS.find((s) => s.label === "Daily");
   assert.deepEqual(
-    daily?.items.slice(0, 2).map((i) => i.href),
-    ["/", "/insights"],
+    daily?.items.slice(0, 3).map((i) => i.href),
+    ["/", "/journal", "/insights"],
   );
+  assert.equal(activeLabel("/journal"), "Journal");
+  assert.equal(activeLabel("/journal/new"), "Journal");
+  assert.equal(isNavHrefActive("/journalx", "/journal"), false);
   // Home at "/" never claims it, and a shared prefix is not Insights.
   assert.equal(isNavHrefActive("/insights", "/"), false);
   assert.equal(isNavHrefActive("/insightsx", "/insights"), false);
