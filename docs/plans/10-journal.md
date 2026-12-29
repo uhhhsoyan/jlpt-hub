@@ -5,6 +5,7 @@ Status: proposed 2026-12-18 in the claude.ai "Japanese Study" project; reviewed 
 confirmed every file and gap named below; its amendments are folded in and marked
 "(settled 2026-12-19)" where they changed a default.
 Phase 1 (typed journal, end to end) is in PRs #56 (core) and #57 (UI), stacked.
+Phase 2 (handwritten: browser upload, `transcribe`, transcription review) is in PRs #58 (upload) and #59 (journal), stacked.
 
 ## Why
 
@@ -94,7 +95,7 @@ Drizzle, in `lib/db/schema.ts`. Types in `lib/types.ts`. Single-user, like every
 | `status` | `draft` → `transcript_review` (handwritten only) → `hints` → `revealed` → `closed` |
 | `prompt`, `intent` | nullable text: the prompt written to; the English "what I meant" |
 | `original_text` | what he wrote (typed), or the confirmed transcription. Frozen once the review runs |
-| `transcript_raw`, `transcript_flags` | handwritten only: the model's transcription before his edits, and its uncertain characters `[{quote, alternatives, note}]` |
+| `transcript_raw`, `transcript_flags` | handwritten only: the model's transcription before his edits, and its flags `[{quote, alternatives, note, kind}]`, `kind` `uncertain` (a character it could not read for sure) \| `circled` (kana he circled; review turns it into `kanji-recall`). `kind` added in phase 2; jsonb, no migration |
 | `image_paths` | jsonb `string[]`, as on `practice_sessions` |
 | `revised_text` | his self-correction |
 | `revision_notes` | jsonb `[{quote, note}]`: errors the revision introduced that were not in the original (settled 2026-12-19, see `recheck`). Shown in the reveal view only; never evidence, never counted |
