@@ -1,5 +1,6 @@
 import { and, asc, eq, gte, lt, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
+import { listJournalFeedRows } from "@/lib/journal";
 import { insights, practiceQuestions, practiceSessions, studyLog, studySources, vocabQueue } from "@/lib/db/schema";
 import {
   assembleStudyFeed,
@@ -42,9 +43,10 @@ type OlderRow = Record<string, unknown> & { bare: string | Date | null; timed: s
 const asDate = (v: string | Date | null): Date | null => (v == null ? null : new Date(v));
 
 /**
- * The study feed for one window of days: SELECTs only, six queries in parallel whatever
- * the window holds (sessions, their attempts, study log, insights, vocab queue, and the
- * newest activity before the window for the "older" link). Attempts carry only what the
+ * The study feed for one window of days: SELECTs only, seven queries in parallel whatever
+ * the window holds (sessions, their attempts, study log, insights, vocab queue, journal
+ * entries with their correction counts, and the newest activity before the window for the
+ * "older" link). Attempts carry only what the
  * feed renders: the stem for misses (trimmed), never choices or explanations. Assembly,
  * date bucketing and filters live in lib/study-feed.ts.
  */
@@ -58,7 +60,7 @@ export async function loadStudyFeed(input: LoadStudyFeedInput = {}): Promise<Stu
   const timedBefore = bounds.timedBefore.toISOString();
   const sessionInWindow = and(gte(practiceSessions.takenAt, start), lt(practiceSessions.takenAt, end));
 
-  const [sessionRows, questionRows, logRows, insightRows, queueRows, olderRes] = await Promise.all([
+  const [sessionRows, questionRows, logRows, insightRows, queueRows, journalRows, olderRes] = await Promise.all([
     db
       .select({
         id: practiceSessions.id,
@@ -110,13 +112,18 @@ export async function loadStudyFeed(input: LoadStudyFeedInput = {}): Promise<Stu
       .select({ id: vocabQueue.id, text: vocabQueue.text, reading: vocabQueue.reading, sightings: vocabQueue.sightings })
       .from(vocabQueue)
       .where(and(lt(vocabQueue.firstSeenAt, end), gte(vocabQueue.lastSeenAt, start))),
+    listJournalFeedRows(window.from, window.to),
     // Newest bare date and newest real time before the window, across every kind of entry.
-    // "Bare" is the same test as isDateOnly: exactly UTC midnight.
+    // "Bare" is the same test as isDateOnly: exactly UTC midnight. A journal entry's
+    // entry_date is a calendar day, so it enters as a bare date (UTC midnight).
     db.execute<OlderRow>(sql`
       WITH t(ts) AS (
         SELECT taken_at FROM practice_sessions WHERE taken_at < ${timedBefore}::timestamptz
         UNION ALL SELECT taken_at FROM study_log WHERE taken_at < ${timedBefore}::timestamptz
         UNION ALL SELECT created_at FROM insights WHERE created_at < ${timedBefore}::timestamptz
+        UNION ALL
+          SELECT entry_date::timestamp AT TIME ZONE 'UTC'
+          FROM journal_entries WHERE status IN ('hints', 'revealed', 'closed') AND entry_date < ${window.from}::date
         UNION ALL
           SELECT (s->>'at')::timestamptz
           FROM vocab_queue, jsonb_array_elements(sightings) AS s
@@ -154,6 +161,7 @@ export async function loadStudyFeed(input: LoadStudyFeedInput = {}): Promise<Stu
       })),
       insights: insightRows,
       queue: queueRows,
+      journal: journalRows,
     },
     {
       window,

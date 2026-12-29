@@ -1,17 +1,19 @@
 import { dayDiff, dayParts, type FeedDay, type FeedDaySummary } from "@/lib/study-feed";
 import { formatMinutes } from "@/app/sources/source-card";
 import { InsightEntry, LooseWordsEntry, StudyEntry } from "./entries";
+import { JournalEntry } from "./journal-entry";
 import { SessionEntry } from "./session-entry";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** "3 sessions · 27 graded · 3 missed · closed book 4/6 · 8 words · 30 min", zero parts left out. */
+/** "3 sessions · 27 graded · 3 missed · closed book 4/6 · 1 journal entry · 8 words · 30 min", zero parts left out. */
 export function summaryLine(s: FeedDaySummary): string {
   const parts: string[] = [];
   if (s.sessions > 0) parts.push(plural(s.sessions, "session"));
   if (s.graded > 0) parts.push(`${s.graded} graded`);
   if (s.misses > 0) parts.push(`${s.misses} missed`);
   if (s.closedBook) parts.push(`closed book ${s.closedBook.correct}/${s.closedBook.graded}`);
+  if (s.journal > 0) parts.push(plural(s.journal, "journal entry", "journal entries"));
   if (s.words > 0) parts.push(plural(s.words, "word"));
   if (s.minutes > 0) parts.push(formatMinutes(s.minutes));
   if (s.insights > 0) parts.push(plural(s.insights, "insight"));
@@ -43,6 +45,8 @@ export function DaySection({ day, today }: { day: FeedDay; today: string }) {
             return <SessionEntry key={e.id} entry={e} />;
           case "study":
             return <StudyEntry key={e.id} entry={e} />;
+          case "journal":
+            return <JournalEntry key={e.id} entry={e} />;
           case "insight":
             return <InsightEntry key={e.id} entry={e} />;
           case "words":

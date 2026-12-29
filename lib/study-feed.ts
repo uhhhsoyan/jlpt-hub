@@ -1,9 +1,9 @@
 import { attemptLabel, readDoneOn, readPart, readSlips, type Slip } from "./attempt-meta.ts";
-import type { PracticeSessionStatus, QuestionTag, SessionMode, StudyActivity, VocabSighting } from "./types.ts";
+import type { JournalMedium, JournalStatus, PracticeSessionStatus, QuestionTag, SessionMode, StudyActivity, VocabSighting } from "./types.ts";
 
 /**
- * The study feed (the Hub home page): every session, study-log entry, insight and queued
- * word, grouped by the day the work was done, newest day first. Pure (no DB, no path
+ * The study feed (the Hub home page): every session, study-log entry, journal entry, insight
+ * and queued word, grouped by the day the work was done, newest day first. Pure (no DB, no path
  * aliases) so it unit-tests under plain `node --test`; lib/study-feed-db.ts loads the rows
  * and calls assembleStudyFeed. The result (days -> typed entries) is the seam a later
  * "what's bubbling up" panel computes over, so keep it plain data.
@@ -179,12 +179,28 @@ export interface FeedQueueRow {
   sightings: VocabSighting[];
 }
 
+/**
+ * A journal entry (lib/journal.ts listJournalFeedRows). Its day is `entryDate`, already the
+ * learner's calendar day, so no date rule applies. Counts leave dismissed corrections out.
+ */
+export interface FeedJournalRow {
+  id: string;
+  entryDate: string;
+  medium: JournalMedium;
+  status: JournalStatus;
+  firstLine: string;
+  counts: { total: number; selfFixed: number };
+  createdAt: Date;
+}
+
 export interface FeedRows {
   sessions: FeedSessionRow[];
   questions: FeedQuestionRow[];
   studyLogs: FeedStudyLogRow[];
   insights: FeedInsightRow[];
   queue: FeedQueueRow[];
+  /** Journal entries; drafts (and anything else not past review) are left out in assembly. */
+  journal?: FeedJournalRow[];
 }
 
 // ---- Filters ---------------------------------------------------------------------------------
@@ -298,6 +314,18 @@ export interface FeedInsightEntry {
   time: string | null;
 }
 
+export interface FeedJournalEntry {
+  kind: "journal";
+  id: string;
+  medium: JournalMedium;
+  status: JournalStatus;
+  firstLine: string;
+  /** Corrections that are not dismissed. */
+  corrections: number;
+  selfFixed: number;
+  time: string | null;
+}
+
 export interface FeedWordsEntry {
   kind: "words";
   /** The sighting label ("SKM N4 L14 explanation"); null when none was given. */
@@ -305,7 +333,7 @@ export interface FeedWordsEntry {
   words: FeedWord[];
 }
 
-export type FeedEntry = FeedSessionEntry | FeedStudyEntry | FeedInsightEntry | FeedWordsEntry;
+export type FeedEntry = FeedSessionEntry | FeedStudyEntry | FeedJournalEntry | FeedInsightEntry | FeedWordsEntry;
 
 export interface FeedDaySummary {
   sessions: number;
@@ -319,6 +347,8 @@ export interface FeedDaySummary {
   /** Logged study minutes. */
   minutes: number;
   insights: number;
+  /** Journal entries written that day. */
+  journal: number;
 }
 
 export interface FeedDay {
@@ -342,6 +372,9 @@ export interface StudyFeed {
 }
 
 // ---- Assembly ---------------------------------------------------------------------------------
+
+/** Journal statuses shown on the feed (drafts stay off it); mirrors isOnFeed in lib/journal-core.ts. */
+const JOURNAL_ON_FEED: ReadonlySet<JournalStatus> = new Set(["hints", "revealed", "closed"]);
 
 function sortKey(at: Date, createdAt: Date): number {
   return (isDateOnly(at) ? createdAt : at).getTime();
@@ -377,9 +410,9 @@ interface SessionDraft {
 }
 
 /**
- * Rows -> days of typed entries. Within a day: sessions and study-log entries in the order
- * they happened (their real time, else the order they were logged), then insights in the
- * order they were written, then words queued outside any session, one line per label.
+ * Rows -> days of typed entries. Within a day: sessions, study-log and journal entries in the
+ * order they happened (their real time, else the order they were logged), then insights in
+ * the order they were written, then words queued outside any session, one line per label.
  */
 export function assembleStudyFeed(
   rows: FeedRows,
@@ -493,17 +526,18 @@ export function assembleStudyFeed(
   const logs = rows.studyLogs.map((l) => ({ row: l, day: feedDay(l.takenAt, tz) })).filter((l) => inWindow(l.day));
   for (const l of logs) noteSource(l.row.source);
   const insightRows = rows.insights.map((i) => ({ row: i, day: feedDay(i.createdAt, tz) })).filter((i) => inWindow(i.day));
-  const windowHasRows = sessions.size > 0 || logs.length > 0 || insightRows.length > 0 || loose.size > 0;
+  const journalRows = (rows.journal ?? []).filter((j) => JOURNAL_ON_FEED.has(j.status) && inWindow(j.entryDate));
+  const windowHasRows = sessions.size > 0 || logs.length > 0 || insightRows.length > 0 || loose.size > 0 || journalRows.length > 0;
 
   // Filters: a source or mode narrows the feed to sessions (and, for a source, its study log);
-  // insights and loose words name no source or mode, so they drop out.
+  // insights, journal entries and loose words name no source or mode, so they drop out.
   const narrowed = filter.source !== null || filter.mode !== "all";
   const keepSession = (d: SessionDraft) =>
     (filter.source === null || d.row.source?.slug === filter.source) && (filter.mode === "all" || d.row.mode === filter.mode);
   const keepLog = (l: FeedStudyLogRow) => filter.mode === "all" && (filter.source === null || l.source?.slug === filter.source);
 
   interface Bucket {
-    activity: { key: number; entry: FeedSessionEntry | FeedStudyEntry }[];
+    activity: { key: number; entry: FeedSessionEntry | FeedStudyEntry | FeedJournalEntry }[];
     insights: { key: number; entry: FeedInsightEntry }[];
     words: { key: number; label: string; entry: FeedWordsEntry }[];
     hasMiss: boolean;
@@ -540,6 +574,21 @@ export function assembleStudyFeed(
     });
   }
   if (!narrowed) {
+    for (const j of journalRows) {
+      bucket(j.entryDate).activity.push({
+        key: j.createdAt.getTime(),
+        entry: {
+          kind: "journal",
+          id: j.id,
+          medium: j.medium,
+          status: j.status,
+          firstLine: j.firstLine,
+          corrections: j.counts.total,
+          selfFixed: j.counts.selfFixed,
+          time: clockTime(j.createdAt, tz),
+        },
+      });
+    }
     for (const { row: i, day } of insightRows) {
       bucket(day).insights.push({
         key: i.createdAt.getTime(),
@@ -568,7 +617,7 @@ export function assembleStudyFeed(
 }
 
 export function summarize(entries: FeedEntry[]): FeedDaySummary {
-  const s: FeedDaySummary = { sessions: 0, graded: 0, misses: 0, closedBook: null, words: 0, minutes: 0, insights: 0 };
+  const s: FeedDaySummary = { sessions: 0, graded: 0, misses: 0, closedBook: null, words: 0, minutes: 0, insights: 0, journal: 0 };
   const words = new Set<string>();
   for (const e of entries) {
     if (e.kind === "session") {
@@ -586,6 +635,8 @@ export function summarize(entries: FeedEntry[]): FeedDaySummary {
       s.minutes += e.minutes ?? 0;
     } else if (e.kind === "insight") {
       s.insights += 1;
+    } else if (e.kind === "journal") {
+      s.journal += 1;
     } else {
       for (const word of e.words) words.add(word.id);
     }
