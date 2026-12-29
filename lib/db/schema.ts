@@ -33,6 +33,14 @@ import type {
   StudySourceKind,
   StudyActivity,
   FeedbackStatus,
+  JournalMedium,
+  JournalStatus,
+  JournalSeverity,
+  CorrectionSource,
+  CorrectionOutcome,
+  TranscriptFlag,
+  RevisionNote,
+  JournalUsedWell,
 } from "@/lib/types";
 
 // One saved study sentence at one level (N5 or N4). A single workshop generation can
@@ -428,6 +436,82 @@ export const sessionFeedback = pgTable(
 );
 
 export type SessionFeedbackRow = typeof sessionFeedback.$inferSelect;
+
+// Journal entries (docs/plans/10-journal.md): short pieces of written Japanese, reviewed by
+// Claude, self-corrected from hints, then revealed. Typed in phase 1; the handwritten columns
+// (transcript_raw, transcript_flags, image_paths) exist now so phase 2 needs no migration.
+// original_text holds the draft while status is `draft` and is frozen once the review runs.
+// No evidence is written from here until phase 3 (on close, as `exposure`).
+export const journalEntries = pgTable(
+  "journal_entries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    // The learner's calendar day in FEED_TIME_ZONE; several entries a day are fine.
+    entryDate: date("entry_date", { mode: "string" }).notNull(),
+    medium: text("medium").$type<JournalMedium>().notNull().default("typed"),
+    status: text("status").$type<JournalStatus>().notNull().default("draft"),
+    prompt: text("prompt"), // the prompt written to, if any
+    intent: text("intent"), // one line of English: what he meant
+    originalText: text("original_text").notNull().default(""),
+    transcriptRaw: text("transcript_raw"), // handwritten: the model's transcription before his edits
+    transcriptFlags: jsonb("transcript_flags").$type<TranscriptFlag[]>(),
+    imagePaths: jsonb("image_paths").$type<string[]>().notNull().default([]),
+    revisedText: text("revised_text"), // his self-correction
+    // Errors the revision introduced (recheck); shown in the reveal view, never evidence or counted.
+    revisionNotes: jsonb("revision_notes").$type<RevisionNote[]>().notNull().default([]),
+    naturalText: text("natural_text"),
+    naturalReading: text("natural_reading"), // all kana, for lib/furigana.ts
+    gloss: text("gloss"),
+    naturalNotes: text("natural_notes"), // what the natural version had to use above N4
+    usedWell: jsonb("used_well").$type<JournalUsedWell[]>().notNull().default([]),
+    // Corrections the review returned whose quote did not anchor in original_text (discarded).
+    droppedCorrections: integer("dropped_corrections").notNull().default(0),
+    minutes: integer("minutes"),
+    surface: text("surface").$type<PracticeSurface>().notNull().default("hub"),
+    model: text("model"), // which model produced the review
+    promptVersion: text("prompt_version"), // which review prompt (JOURNAL_PROMPT_VERSION)
+    takenAt: timestamp("taken_at", { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (t) => [index("journal_entries_date").on(t.entryDate, t.createdAt)],
+);
+
+export type JournalEntryRow = typeof journalEntries.$inferSelect;
+
+// One correction on an entry, anchored to original_text by quote + occurrence; start/end are
+// derived when the row is stored (lib/journal-core.ts) so the UI never re-anchors. Offsets
+// are JavaScript string indices (UTF-16 code units).
+export const journalCorrections = pgTable(
+  "journal_corrections",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    entryId: uuid("entry_id")
+      .notNull()
+      .references(() => journalEntries.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(), // order in the text
+    quote: text("quote").notNull(),
+    occurrence: integer("occurrence").notNull().default(0),
+    start: integer("start").notNull(),
+    end: integer("end").notNull(),
+    fix: text("fix").notNull(), // empty string = delete
+    fixReading: text("fix_reading"), // all-kana reading of fix, for queueing a word
+    severity: text("severity").$type<JournalSeverity>().notNull(),
+    // Open vocabulary; JOURNAL_CATEGORIES in lib/types.ts is the preferred set.
+    category: text("category").notNull(),
+    hint: text("hint").notNull(),
+    explanation: text("explanation").notNull(),
+    tags: jsonb("tags").$type<QuestionTag[]>().notNull().default([]),
+    source: text("source").$type<CorrectionSource>().notNull().default("ai"),
+    outcome: text("outcome").$type<CorrectionOutcome>().notNull().default("open"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("journal_corrections_entry").on(t.entryId, t.position)],
+);
+
+export type JournalCorrectionRow = typeof journalCorrections.$inferSelect;
 
 // Better Auth's tables (the app login), generated; see the file's header.
 export * from "./auth-schema";

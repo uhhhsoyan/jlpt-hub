@@ -310,3 +310,117 @@ export interface VocabSighting {
    */
   asMet?: string | null;
 }
+
+// ---- Journal (docs/plans/10-journal.md) ---------------------------------------------------
+
+/** How an entry was written. Phase 1 builds `typed` only; `handwritten` is phase 2. */
+export const JOURNAL_MEDIA = ["typed", "handwritten"] as const;
+export type JournalMedium = (typeof JOURNAL_MEDIA)[number];
+
+/**
+ * An entry's life: `draft` (text editable) → `transcript_review` (handwritten only, phase 2) →
+ * `hints` (mistakes marked, fixes hidden) → `revealed` → `closed`. See JOURNAL_TRANSITIONS
+ * in lib/journal-core.ts for the legal moves.
+ */
+export const JOURNAL_STATUSES = ["draft", "transcript_review", "hints", "revealed", "closed"] as const;
+export type JournalStatus = (typeof JOURNAL_STATUSES)[number];
+
+/** `error`: ungrammatical, or says something he did not mean. `unnatural`: understood, but not how it is said. */
+export const JOURNAL_SEVERITIES = ["error", "unnatural"] as const;
+export type JournalSeverity = (typeof JOURNAL_SEVERITIES)[number];
+
+/**
+ * The preferred correction categories. Open vocabulary like ROOT_CAUSES: anything else the
+ * reviewer sends is kept (normalized to kebab-case). `gap` is an `[english]` segment;
+ * `kanji-recall` a circled kana word on paper (phase 2).
+ */
+export const JOURNAL_CATEGORIES = [
+  "particle",
+  "conjugation",
+  "word-choice",
+  "word-order",
+  "missing-word",
+  "extra-word",
+  "kanji",
+  "kana-spelling",
+  "register",
+  "gap",
+  "kanji-recall",
+  "other",
+] as const;
+export type JournalCategory = (typeof JOURNAL_CATEGORIES)[number];
+
+/** Who made a correction: the review call, a teacher (phase 4), or the learner. */
+export const CORRECTION_SOURCES = ["ai", "teacher", "self"] as const;
+export type CorrectionSource = (typeof CORRECTION_SOURCES)[number];
+
+/**
+ * `open` until the self-correction round ends; then `self-fixed` (he found it) or `revealed`.
+ * `dismissed`: the reviewer was wrong; it drops out of every count and never becomes evidence.
+ */
+export const CORRECTION_OUTCOMES = ["open", "self-fixed", "revealed", "dismissed"] as const;
+export type CorrectionOutcome = (typeof CORRECTION_OUTCOMES)[number];
+
+/** Handwritten only (phase 2): a character the transcription was unsure of. */
+export interface TranscriptFlag {
+  quote: string;
+  alternatives: string[];
+  note: string;
+}
+
+/** An error the revision introduced that was not in the original (from `recheck`). */
+export interface RevisionNote {
+  quote: string;
+  note: string;
+}
+
+/** Something the entry got right at or above his level, with the items it shows. */
+export interface JournalUsedWell {
+  quote: string;
+  note: string;
+  tags: QuestionTag[];
+}
+
+/** One correction as the `review` call returns it, before anchoring and tag resolution. */
+export interface ReviewCorrection {
+  quote: string;
+  /** Which occurrence of `quote` in the text (0-based) when it repeats. */
+  occurrence: number;
+  /** The replacement; empty string = delete. */
+  fix: string;
+  /** All-kana reading of `fix`, or empty when it has nothing to read (a deletion, a lone particle). */
+  fixReading: string;
+  severity: JournalSeverity;
+  category: string;
+  hint: string;
+  explanation: string;
+  tags: ExtractedTag[];
+}
+
+export interface ReviewUsedWell {
+  quote: string;
+  note: string;
+  tags: ExtractedTag[];
+}
+
+/** The `review` call's validated result. */
+export interface ReviewResult {
+  corrections: ReviewCorrection[];
+  naturalText: string;
+  /** All-kana reading of naturalText (what lib/furigana.ts needs). */
+  naturalReading: string;
+  gloss: string;
+  /** What the natural version had to use above N4, or empty. */
+  naturalNotes: string;
+  usedWell: ReviewUsedWell[];
+}
+
+/** Per correction, how the revision did. `fixed` → outcome `self-fixed`; the rest → `revealed`. */
+export const RECHECK_VERDICTS = ["fixed", "not-fixed", "changed-still-wrong"] as const;
+export type RecheckVerdict = (typeof RECHECK_VERDICTS)[number];
+
+/** The `recheck` call's validated result; `position` names the correction it judges. */
+export interface RecheckResult {
+  verdicts: { position: number; verdict: RecheckVerdict }[];
+  newErrors: RevisionNote[];
+}
