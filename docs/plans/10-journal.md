@@ -4,6 +4,7 @@ Status: proposed 2026-12-18 in the claude.ai "Japanese Study" project; reviewed 
 2026-12-19 against `main` at `a01ec6a` (server 1.10.0). Nothing is built yet. The review
 confirmed every file and gap named below; its amendments are folded in and marked
 "(settled 2026-12-19)" where they changed a default.
+Phase 1 (typed journal, end to end) is in PRs #56 (core) and #57 (UI), stacked.
 
 ## Why
 
