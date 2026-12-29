@@ -1,9 +1,10 @@
 # 10 — Journal (written output with corrections)
 
 Status: proposed 2026-12-18 in the claude.ai "Japanese Study" project; reviewed and settled
-2026-12-19 against `main` at `a01ec6a` (server 1.10.0). Nothing is built yet. The review
+2026-12-19 against `main` at `a01ec6a` (server 1.10.0). Phases 0 and 0b shipped (#52–#54). The review
 confirmed every file and gap named below; its amendments are folded in and marked
 "(settled 2026-12-19)" where they changed a default.
+Phase 1 (typed journal, end to end) is in PRs #56 (core) and #57 (UI), stacked.
 
 ## Why
 
@@ -98,7 +99,9 @@ Drizzle, in `lib/db/schema.ts`. Types in `lib/types.ts`. Single-user, like every
 | `revised_text` | his self-correction |
 | `revision_notes` | jsonb `[{quote, note}]`: errors the revision introduced that were not in the original (settled 2026-12-19, see `recheck`). Shown in the reveal view only; never evidence, never counted |
 | `natural_text`, `natural_reading`, `gloss` | the natural version, its all-kana reading (what `lib/furigana.ts` needs), and English |
+| `natural_notes` | nullable text: what the natural version had to use above N4 (`review` returns it as `naturalNotes`). Added in phase 1 |
 | `used_well` | jsonb `[{quote, note, tags}]` |
+| `dropped_corrections` | integer, default 0: corrections the review returned that did not anchor and were discarded. Added in phase 1 |
 | `minutes` | nullable |
 | `surface` | `PracticeSurface`, default `hub` |
 | `model`, `prompt_version` | which model and prompt produced the review, so later changes can be compared |
@@ -113,6 +116,7 @@ Drizzle, in `lib/db/schema.ts`. Types in `lib/types.ts`. Single-user, like every
 | `quote`, `occurrence` | the exact substring of `original_text`, and which occurrence (0-based) when it repeats |
 | `start`, `end` | character offsets into `original_text`, derived from `quote` + `occurrence` when the row is stored (settled 2026-12-19), so the UI never re-anchors |
 | `fix` | the replacement (empty string = delete) |
+| `fix_reading` | nullable text: the all-kana reading of `fix`, so a `gap` or vocab correction can be queued with its reading. Added in phase 1 |
 | `severity` | `error` (ungrammatical, or says something he did not mean) \| `unnatural` (understood, but not how it is said) |
 | `category` | open vocabulary like `root_cause`; preferred set: `particle`, `conjugation`, `word-choice`, `word-order`, `missing-word`, `extra-word`, `kanji`, `kana-spelling`, `register`, `gap` (an `[english]` segment), `kanji-recall` (circled kana), `other` |
 | `hint` | one line that points at the problem without giving the answer |
