@@ -7,6 +7,7 @@ import {
   applyRecheck,
   closeEntry,
   createDraft,
+  createHandwrittenDraft,
   deleteEntry,
   getCorrection,
   getEntry,
@@ -14,12 +15,16 @@ import {
   revealAll,
   saveDraft,
   saveRevision,
+  saveTranscriptEdit,
   setCorrectionOutcome,
   storeReview,
+  storeTranscript,
   type DraftInput,
 } from "@/lib/journal";
 import {
   assertTransition,
+  canTranscribe,
+  circledWords,
   isQueueable,
   isUnchangedRevision,
   MAX_ENTRY_CHARS,
@@ -27,8 +32,11 @@ import {
   prepareCorrections,
   recheckOutcomes,
 } from "@/lib/journal-core";
-import { JOURNAL_PROMPT_VERSION, recheck, review } from "@/lib/journal-feedback";
+import { recheck, review, reviewPromptVersion, transcribe, type ReviewOptions } from "@/lib/journal-feedback";
+import { loadImageAsBase64 } from "@/lib/image-fetch";
 import { resolveTags } from "@/lib/resolve-items";
+import { deleteStoredFiles } from "@/lib/storage";
+import { validateUploadSet } from "@/lib/upload-paths";
 import { queueVocab } from "@/lib/vocab-queue";
 import { errChain, firstLine } from "@/app/workshop/db-error";
 
@@ -102,33 +110,148 @@ export async function getJournalFeedback(id: string | null, fields: DraftFields)
   }
 
   try {
-    const result = await review(input.text, input.intent);
-    const prepared = prepareCorrections(input.text, result.corrections);
-    // One resolveTags call for every correction and used-well tag, re-sliced in order.
-    const allTags = [...prepared.corrections.flatMap((c) => c.tags), ...result.usedWell.flatMap((u) => u.tags)];
-    const resolved = await resolveTags(allTags);
-    let cursor = 0;
-    const take = (n: number) => {
-      const out = resolved.slice(cursor, cursor + n);
-      cursor += n;
-      return out;
-    };
-    await storeReview(entryId, input.text, {
-      corrections: prepared.corrections.map((c) => ({ ...c, tags: take(c.tags.length) })),
-      dropped: prepared.dropped,
-      naturalText: result.naturalText,
-      naturalReading: result.naturalReading,
-      gloss: result.gloss,
-      naturalNotes: result.naturalNotes,
-      usedWell: result.usedWell.map((u) => ({ quote: u.quote, note: u.note, tags: take(u.tags.length) })),
-      model: DEFAULT_MODEL,
-      promptVersion: JOURNAL_PROMPT_VERSION,
-    });
+    await runReview(entryId, input);
     revalidateEntry(entryId);
     return { ok: true, id: entryId };
   } catch (e) {
     revalidatePath("/journal");
     return { ok: false, error: humanize(e), id: entryId };
+  }
+}
+
+/**
+ * Runs `review` on the text and stores it (the entry moves to `hints`, original_text frozen).
+ * Shared by the typed path and a confirmed transcription; `options.circled` only comes from
+ * the handwritten one.
+ */
+async function runReview(entryId: string, input: DraftInput, options: ReviewOptions = {}): Promise<void> {
+  const result = await review(input.text, input.intent, options);
+  const prepared = prepareCorrections(input.text, result.corrections);
+  // One resolveTags call for every correction and used-well tag, re-sliced in order.
+  const allTags = [...prepared.corrections.flatMap((c) => c.tags), ...result.usedWell.flatMap((u) => u.tags)];
+  const resolved = await resolveTags(allTags);
+  let cursor = 0;
+  const take = (n: number) => {
+    const out = resolved.slice(cursor, cursor + n);
+    cursor += n;
+    return out;
+  };
+  await storeReview(entryId, input.text, {
+    corrections: prepared.corrections.map((c) => ({ ...c, tags: take(c.tags.length) })),
+    dropped: prepared.dropped,
+    naturalText: result.naturalText,
+    naturalReading: result.naturalReading,
+    gloss: result.gloss,
+    naturalNotes: result.naturalNotes,
+    usedWell: result.usedWell.map((u) => ({ quote: u.quote, note: u.note, tags: take(u.tags.length) })),
+    model: DEFAULT_MODEL,
+    promptVersion: reviewPromptVersion(options),
+  });
+}
+
+// ---- Handwritten -----------------------------------------------------------------------------------
+
+export interface PhotoEntryFields {
+  /** Stored paths from the compose form's uploads, `journal/<id>/page-N.jpg`, in page order. */
+  imagePaths: string[];
+  intent?: string | null;
+}
+
+export type TranscribeActionResult = { ok: true; text: string } | { ok: false; error: string };
+
+/** Transcribes the entry's photos and stores the result (status → transcript_review). */
+async function runTranscription(id: string): Promise<TranscribeActionResult> {
+  const entry = await getEntryRow(id);
+  if (!entry) return { ok: false, error: "That entry no longer exists." };
+  if (!canTranscribe(entry.status, entry.medium)) {
+    return { ok: false, error: "This entry's transcription is already confirmed. Reload the page." };
+  }
+  if (entry.status === "draft") assertTransition(entry.status, "transcript_review", entry.medium);
+  const images = await Promise.all(entry.imagePaths.map((p) => loadImageAsBase64(p)));
+  const result = await transcribe(images);
+  if (!(await storeTranscript(id, result))) return { ok: false, error: "This entry changed while it was being read. Reload the page." };
+  return { ok: true, text: result.text };
+}
+
+/**
+ * "Transcribe" on /journal/new: the photos are already uploaded under `journal/<id>/`; this
+ * creates the handwritten entry with that id (a draft holding the photos), then runs
+ * `transcribe`. A failed call leaves the draft and its photos and returns its id, so the
+ * form (or the entry page) can retry. If the entry can't even be created, the uploads go.
+ */
+export async function transcribeJournalPhotos(fields: PhotoEntryFields): Promise<EntryResult> {
+  await requireActionSession();
+  const upload = validateUploadSet(fields?.imagePaths, "journal");
+  if (!upload.ok) return { ok: false, error: upload.error, id: null };
+  const intent = (fields.intent ?? "").trim() || null;
+  if (intent && intent.length > MAX_INTENT_CHARS) return { ok: false, error: `Keep the "what I meant" line under ${MAX_INTENT_CHARS} characters.`, id: null };
+  const id = upload.id;
+
+  let created: boolean;
+  try {
+    created = await createHandwrittenDraft({ id, imagePaths: upload.paths, intent });
+  } catch (e) {
+    // No entry holds these photos, so they would be orphans.
+    await deleteStoredFiles(upload.paths);
+    return { ok: false, error: humanize(e), id: null };
+  }
+  if (!created) {
+    // A retry from the form after a failed call: the entry must be this one, with these photos.
+    // Never delete here: the photos belong to the existing entry.
+    try {
+      const existing = await getEntryRow(id);
+      if (!existing || existing.medium !== "handwritten" || existing.imagePaths.join("\n") !== upload.paths.join("\n")) {
+        return { ok: false, error: "Those photos already belong to another entry. Reload the page and pick them again.", id: null };
+      }
+    } catch (e) {
+      return { ok: false, error: humanize(e), id: null };
+    }
+  }
+
+  try {
+    const r = await runTranscription(id);
+    revalidateEntry(id);
+    return r.ok ? { ok: true, id } : { ok: false, error: r.error, id };
+  } catch (e) {
+    revalidateEntry(id);
+    return { ok: false, error: humanize(e), id };
+  }
+}
+
+/** "Try again" on a handwritten draft, or "Retry transcription" from transcription review. Returns the new text. */
+export async function retryJournalTranscription(id: string): Promise<TranscribeActionResult> {
+  await requireActionSession();
+  try {
+    const r = await runTranscription(id);
+    revalidateEntry(id);
+    return r;
+  } catch (e) {
+    revalidateEntry(id);
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/**
+ * "Confirm transcription": his edited text becomes original_text (frozen once the review
+ * runs; transcript_raw is kept), then `review` runs exactly as for a typed entry, with the
+ * page's circled words still in the text as extra context. A failed review keeps the edits
+ * and leaves the entry in transcription review.
+ */
+export async function confirmJournalTranscript(id: string, fields: DraftFields): Promise<ActionResult> {
+  await requireActionSession();
+  const input = cleanDraft(fields);
+  if (typeof input === "string") return { ok: false, error: input };
+  try {
+    const entry = await getEntryRow(id);
+    if (!entry) return { ok: false, error: "That entry no longer exists." };
+    assertTransition(entry.status, "hints", entry.medium);
+    if (!(await saveTranscriptEdit(id, input))) return { ok: false, error: "This entry is no longer in transcription review. Reload the page." };
+    await runReview(id, input, { circled: circledWords(input.text, entry.transcriptFlags) });
+    revalidateEntry(id);
+    return { ok: true };
+  } catch (e) {
+    revalidatePath(`/journal/${id}`);
+    return { ok: false, error: humanize(e) };
   }
 }
 

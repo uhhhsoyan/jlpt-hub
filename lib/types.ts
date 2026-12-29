@@ -313,12 +313,12 @@ export interface VocabSighting {
 
 // ---- Journal (docs/plans/10-journal.md) ---------------------------------------------------
 
-/** How an entry was written. Phase 1 builds `typed` only; `handwritten` is phase 2. */
+/** How an entry was written: typed in the app, or photos of a handwritten page (transcribed first). */
 export const JOURNAL_MEDIA = ["typed", "handwritten"] as const;
 export type JournalMedium = (typeof JOURNAL_MEDIA)[number];
 
 /**
- * An entry's life: `draft` (text editable) → `transcript_review` (handwritten only, phase 2) →
+ * An entry's life: `draft` (text editable) → `transcript_review` (handwritten only) →
  * `hints` (mistakes marked, fixes hidden) → `revealed` → `closed`. See JOURNAL_TRANSITIONS
  * in lib/journal-core.ts for the legal moves.
  */
@@ -332,7 +332,7 @@ export type JournalSeverity = (typeof JOURNAL_SEVERITIES)[number];
 /**
  * The preferred correction categories. Open vocabulary like ROOT_CAUSES: anything else the
  * reviewer sends is kept (normalized to kebab-case). `gap` is an `[english]` segment;
- * `kanji-recall` a circled kana word on paper (phase 2).
+ * `kanji-recall` a circled kana word on paper.
  */
 export const JOURNAL_CATEGORIES = [
   "particle",
@@ -361,11 +361,27 @@ export type CorrectionSource = (typeof CORRECTION_SOURCES)[number];
 export const CORRECTION_OUTCOMES = ["open", "self-fixed", "revealed", "dismissed"] as const;
 export type CorrectionOutcome = (typeof CORRECTION_OUTCOMES)[number];
 
-/** Handwritten only (phase 2): a character the transcription was unsure of. */
+/**
+ * What a transcription flag marks: `uncertain`, characters the model could not read for sure
+ * (a malformed kanji becomes the nearest character, flagged); `circled`, a word he wrote in
+ * kana and circled because the kanji would not come (review turns it into `kanji-recall`).
+ */
+export const TRANSCRIPT_FLAG_KINDS = ["uncertain", "circled"] as const;
+export type TranscriptFlagKind = (typeof TRANSCRIPT_FLAG_KINDS)[number];
+
+/** Handwritten only: one note from `transcribe` about the page. `quote` is a substring of transcript_raw. */
 export interface TranscriptFlag {
   quote: string;
+  /** Other readings of the quoted characters, each a full replacement for `quote`; empty for circled words. */
   alternatives: string[];
   note: string;
+  kind: TranscriptFlagKind;
+}
+
+/** The `transcribe` call's validated result: the page as written (mistakes kept) and its flags. */
+export interface TranscribeResult {
+  text: string;
+  flags: TranscriptFlag[];
 }
 
 /** An error the revision introduced that was not in the original (from `recheck`). */

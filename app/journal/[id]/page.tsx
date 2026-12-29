@@ -3,18 +3,21 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireSession } from "@/lib/auth";
 import { getEntry, type JournalEntryWithCorrections } from "@/lib/journal";
-import { categoryLabel, countCorrections, isQueueable, segmentText, toHint } from "@/lib/journal-core";
+import { categoryLabel, countCorrections, isQueueable, segmentText, toHint, transcriptSegments } from "@/lib/journal-core";
 import { dayParts } from "@/lib/study-feed";
 import type { QuestionTag } from "@/lib/types";
 import { errChain, firstLine } from "@/app/workshop/db-error";
 import { ComposeForm } from "../compose-form";
 import { JournalStatusBadge } from "../ui";
 import { DeleteEntry } from "./delete-entry";
+import { EntryPhotos } from "./entry-photos";
+import { HandwrittenDraft } from "./handwritten-draft";
 import { HintsView, type HintItem } from "./hints-view";
 import { RevealedView, type RevealedCorrection } from "./revealed-view";
+import { TranscriptReview } from "./transcript-review";
 
 export const dynamic = "force-dynamic";
-// The review and recheck actions run from this page and take up to a minute or two (effort "high").
+// The transcribe, review and recheck actions run from this page and take up to a minute or two.
 export const maxDuration = 300;
 
 export const metadata: Metadata = { title: "Journal entry · JLPT Hub" };
@@ -55,9 +58,26 @@ export default async function JournalEntryPage({ params }: { params: Promise<{ i
   const { entry, corrections } = db.found;
   const { weekday, date } = dayParts(entry.entryDate);
 
+  const handwritten = entry.medium === "handwritten";
   let body: React.ReactNode;
-  if (entry.status === "draft") {
+  if (entry.status === "draft" && handwritten) {
+    body = <HandwrittenDraft id={entry.id} imagePaths={entry.imagePaths} intent={entry.intent} />;
+  } else if (entry.status === "draft") {
     body = <ComposeForm entryId={entry.id} initialText={entry.originalText} initialIntent={entry.intent ?? ""} />;
+  } else if (entry.status === "transcript_review") {
+    const raw = entry.transcriptRaw ?? "";
+    const flags = entry.transcriptFlags ?? [];
+    body = (
+      <TranscriptReview
+        id={entry.id}
+        imagePaths={entry.imagePaths}
+        segments={transcriptSegments(raw, flags)}
+        flags={flags}
+        rawText={raw}
+        initialText={entry.originalText || raw}
+        initialIntent={entry.intent ?? ""}
+      />
+    );
   } else if (entry.status === "hints") {
     // Hints only: the client gets quote, offsets, severity, category and hint, never a fix or an explanation.
     const hints = corrections.map(toHint);
@@ -104,12 +124,12 @@ export default async function JournalEntryPage({ params }: { params: Promise<{ i
         usedWell={entry.usedWell.map((u) => ({ quote: u.quote, note: u.note, tags: chips(u.tags) }))}
       />
     );
-  } else {
-    body = <p className="text-sm text-neutral-500">Handwritten entries (transcription review) arrive in a later phase.</p>;
   }
+  // The page photo stays with the entry after the transcription is confirmed: a strip to tap open.
+  const photoStrip = handwritten && entry.imagePaths.length > 0 && (entry.status === "hints" || entry.status === "revealed" || entry.status === "closed");
 
   return (
-    <Shell>
+    <Shell wide={entry.status === "transcript_review"}>
       <header className="flex flex-col gap-2">
         <Link href="/journal" className="self-start text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">
           ← Journal
@@ -125,6 +145,12 @@ export default async function JournalEntryPage({ params }: { params: Promise<{ i
           <p className="text-xs text-neutral-400">Closed {entry.closedAt.toISOString().slice(0, 10)}.</p>
         )}
       </header>
+      {photoStrip && (
+        <section aria-label="Your page" className="flex flex-col gap-1.5">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-neutral-400">Your page</h2>
+          <EntryPhotos paths={entry.imagePaths} variant="strip" />
+        </section>
+      )}
       {body}
       <div className="border-t border-neutral-200 pt-4 dark:border-neutral-800">
         <DeleteEntry id={entry.id} />
@@ -133,6 +159,7 @@ export default async function JournalEntryPage({ params }: { params: Promise<{ i
   );
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
-  return <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-8 font-sans">{children}</div>;
+/** `wide`: transcription review puts the photos beside the text from tablet width up. */
+function Shell({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
+  return <div className={`mx-auto flex w-full ${wide ? "max-w-5xl" : "max-w-2xl"} flex-col gap-6 px-5 py-8 font-sans`}>{children}</div>;
 }

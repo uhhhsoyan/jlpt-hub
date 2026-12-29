@@ -2,6 +2,7 @@ import { FEED_TIME_ZONE } from "./study-feed.ts";
 import {
   JOURNAL_SEVERITIES,
   RECHECK_VERDICTS,
+  TRANSCRIPT_FLAG_KINDS,
   type CorrectionOutcome,
   type ExtractedTag,
   type ItemKind,
@@ -14,6 +15,9 @@ import {
   type ReviewResult,
   type ReviewUsedWell,
   type RevisionNote,
+  type TranscribeResult,
+  type TranscriptFlag,
+  type TranscriptFlagKind,
 } from "./types.ts";
 
 /**
@@ -159,7 +163,8 @@ export function categoryLabel(category: string): string {
 /**
  * What the review's corrections become before they are stored: anchored in the frozen text
  * (failures dropped and counted), `unnatural` notes beyond MAX_UNNATURAL left out in the
- * model's order, then numbered by position in the text.
+ * model's order, then numbered by position in the text. `kanji-recall` corrections (a word
+ * he circled on paper) are never capped: he asked for each one.
  */
 export function prepareCorrections(
   text: string,
@@ -171,7 +176,7 @@ export function prepareCorrections(
   let unnatural = 0;
   let overCap = 0;
   for (const c of byModelOrder) {
-    if (c.severity === "unnatural") {
+    if (c.severity === "unnatural" && c.category !== "kanji-recall") {
       if (unnatural >= MAX_UNNATURAL) {
         overCap += 1;
         continue;
@@ -225,6 +230,14 @@ export function assertTransition(from: JournalStatus, to: JournalStatus, medium:
   }
 }
 
+/**
+ * Transcription runs on a handwritten draft (the first try, or a retry after it failed) and
+ * again from transcription review ("Retry transcription"); never once the review has run.
+ */
+export function canTranscribe(status: JournalStatus, medium: JournalMedium): boolean {
+  return medium === "handwritten" && (status === "draft" || status === "transcript_review");
+}
+
 /** Only a draft's text and intent can change; the review freezes original_text. */
 export function isEditable(status: JournalStatus): boolean {
   return status === "draft";
@@ -233,6 +246,54 @@ export function isEditable(status: JournalStatus): boolean {
 /** Statuses that appear on the home feed (drafts stay off it). */
 export function isOnFeed(status: JournalStatus): boolean {
   return status === "hints" || status === "revealed" || status === "closed";
+}
+
+// ---- Handwritten -------------------------------------------------------------------------------
+
+/** At most this many flags kept from one transcription. */
+export const MAX_TRANSCRIPT_FLAGS = 40;
+/** At most this many alternatives per uncertain flag. */
+export const MAX_FLAG_ALTERNATIVES = 4;
+
+/**
+ * The text an entry shows in lists and on the feed: original_text, except for a handwritten
+ * entry whose transcription is not confirmed yet (draft or transcript_review), which shows
+ * the model's transcript_raw (empty until a transcription has run).
+ */
+export function entryListText(e: { medium: JournalMedium; status: JournalStatus; originalText: string; transcriptRaw: string | null }): string {
+  if (e.medium === "handwritten" && (e.status === "draft" || e.status === "transcript_review")) return e.transcriptRaw ?? "";
+  return e.originalText;
+}
+
+/** The circled words still present in the confirmed text, in flag order, each once: review's extra context. */
+export function circledWords(text: string, flags: TranscriptFlag[] | null | undefined): string[] {
+  const out: string[] = [];
+  for (const f of flags ?? []) {
+    if (f.kind !== "circled") continue;
+    const q = f.quote.trim();
+    if (q && text.includes(q) && !out.includes(q)) out.push(q);
+  }
+  return out;
+}
+
+export interface TranscriptSegment {
+  text: string;
+  /** Indexes into the flags list of the uncertain flags covering this stretch; empty for plain text. */
+  flags: number[];
+}
+
+/**
+ * transcript_raw cut so each uncertain flag's quote (its first occurrence) is its own
+ * segment, for highlighting. Circled flags are listed apart, not marked in the text.
+ */
+export function transcriptSegments(text: string, flags: TranscriptFlag[] | null | undefined): TranscriptSegment[] {
+  const spans: { id: string; start: number; end: number; severity: JournalSeverity }[] = [];
+  (flags ?? []).forEach((f, i) => {
+    if (f.kind !== "uncertain") return;
+    const start = findOccurrence(text, f.quote, 0);
+    if (start !== -1) spans.push({ id: String(i), start, end: start + f.quote.length, severity: "unnatural" });
+  });
+  return segmentText(text, spans).map((seg) => ({ text: seg.text, flags: seg.ids.map(Number) }));
 }
 
 // ---- Outcomes ----------------------------------------------------------------------------------
@@ -466,6 +527,38 @@ export function parseReviewResult(raw: unknown): ReviewResult {
     naturalNotes: str(raw, "naturalNotes", "review").trim(),
     usedWell,
   };
+}
+
+/**
+ * The `transcribe` result, checked after JSON.parse. The text keeps its line breaks and is
+ * trimmed only at the ends; an empty one throws. Flags must have a known kind (structured
+ * output guarantees it, so a miss throws); a flag whose quote is not in the text is dropped,
+ * as are repeats. Circled flags carry no alternatives.
+ */
+export function parseTranscribeResult(raw: unknown): TranscribeResult {
+  if (!isObject(raw)) throw new Error("The model's transcription is not an object.");
+  const text = str(raw, "text", "transcription").replace(/\r\n?/g, "\n").trim();
+  if (!text) throw new Error("The transcription came back empty. Check that the photos show the page, then try again.");
+  const flags: TranscriptFlag[] = [];
+  arr(raw, "flags", "transcription").forEach((f, i) => {
+    const where = `transcription flag ${i + 1}`;
+    if (!isObject(f)) throw new Error(`The model's ${where} is not an object.`);
+    const kind = str(f, "kind", where);
+    if (!(TRANSCRIPT_FLAG_KINDS as readonly string[]).includes(kind)) throw new Error(`The model's ${where} has an unknown kind "${kind}".`);
+    const quote = str(f, "quote", where);
+    if (!quote.trim() || !text.includes(quote)) return;
+    if (flags.some((x) => x.kind === kind && x.quote === quote)) return;
+    const alternatives: string[] = [];
+    if (kind === "uncertain") {
+      for (const a of arr(f, "alternatives", where)) {
+        if (typeof a !== "string") continue;
+        const alt = a.trim();
+        if (alt && alt !== quote && !alternatives.includes(alt)) alternatives.push(alt);
+      }
+    }
+    flags.push({ quote, alternatives: alternatives.slice(0, MAX_FLAG_ALTERNATIVES), note: str(f, "note", where).trim(), kind: kind as TranscriptFlagKind });
+  });
+  return { text, flags: flags.slice(0, MAX_TRANSCRIPT_FLAGS) };
 }
 
 /**

@@ -256,9 +256,12 @@ Short entries written in Japanese, reviewed by Claude: hints first, one round of
 self-correction ("Check my fixes"), then the fixes, a natural version and what was used well.
 `/journal` in the Hub. Tables `journal_entries` and `journal_corrections` (`npm run db:push`;
 additive, two new tables). Needs `ANTHROPIC_API_KEY`. Pure rules in `lib/journal-core.ts`,
-DB access in `lib/journal.ts`, the `review` and `recheck` calls in `lib/journal-feedback.ts`.
-Typed entries only for now; photos of handwritten pages are phase 2. See
-`docs/plans/10-journal.md`.
+DB access in `lib/journal.ts`, the `transcribe`, `review` and `recheck` calls in
+`lib/journal-feedback.ts`. Entries are typed, or photos of a handwritten page (`/journal/new`
+→ Photo, up to 4 pages): the photos upload from the browser (see "Photo uploads"),
+`transcribe` reads them exactly as written, and he confirms the transcription before the
+review runs. Words circled on paper (kana for a kanji he couldn't recall) come back as
+`kanji-recall` corrections. See `docs/plans/10-journal.md`.
 
 ## Feedback inbox
 
