@@ -229,6 +229,16 @@ Words the learner did not know, wherever they came up, for Anki later: `/queue` 
 the `queue_vocab` MCP tool. Table `vocab_queue` (`npm run db:push`); the pre-queue "→ Anki"
 insights are imported once with `npm run db:backfill-queue`. See `docs/plans/09-vocab-queue.md`.
 
+## Journal
+
+Short entries written in Japanese, reviewed by Claude: hints first, one round of
+self-correction ("Check my fixes"), then the fixes, a natural version and what was used well.
+`/journal` in the Hub. Tables `journal_entries` and `journal_corrections` (`npm run db:push`;
+additive, two new tables). Needs `ANTHROPIC_API_KEY`. Pure rules in `lib/journal-core.ts`,
+DB access in `lib/journal.ts`, the `review` and `recheck` calls in `lib/journal-feedback.ts`.
+Typed entries only for now; photos of handwritten pages are phase 2. See
+`docs/plans/10-journal.md`.
+
 ## Feedback inbox
 
 At the end of a study conversation the claude.ai chat compiles a feedback handoff (sessions
