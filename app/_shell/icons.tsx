@@ -31,6 +31,13 @@ const NAV_PATHS: Record<NavIconName, ReactNode> = {
       <path d="M10 20v-5h4v5" />
     </>
   ),
+  journal: (
+    <>
+      <path d="M6 3.5h9.5a1 1 0 0 1 1 1V20a.5.5 0 0 1-.5.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" />
+      <path d="M8 8h5M8 11.5h3.5" />
+      <path d="m19.5 9.5 1.2 1.2-5.4 5.4-1.8.6.6-1.8 5.4-5.4Z" />
+    </>
+  ),
   insights: (
     <>
       <path d="M9 18h6M10 21h4" />
