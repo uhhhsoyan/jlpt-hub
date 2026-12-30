@@ -70,6 +70,8 @@ export interface QueueContext {
   surface: PracticeSurface;
   sessionId?: string | null;
   label?: string | null;
+  /** The journal entry the words came from; kept on each sighting. */
+  entryId?: string | null;
 }
 
 /** The queue's matcher over the item index: matchTag on the vocab kind, with the hit's headword. */
@@ -111,6 +113,7 @@ export async function queueVocab(entries: VocabGapEntry[], ctx: QueueContext, in
       questionId: e.questionId ?? null,
       label: clean(ctx.label),
       ...(asMet ? { asMet } : {}),
+      ...(ctx.entryId ? { entryId: ctx.entryId } : {}),
     };
 
     const [existing] = await db.select().from(vocabQueue).where(eq(vocabQueue.norm, norm)).limit(1);

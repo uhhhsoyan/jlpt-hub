@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   anchorCorrections,
   assertTransition,
+  buildJournalEvidence,
   canTranscribe,
   canTransition,
   circledWords,
@@ -33,7 +34,14 @@ import {
   weekStart,
   type CorrectionCounts,
 } from "./journal-core.ts";
-import { JOURNAL_STATUSES, type CorrectionOutcome, type JournalSeverity, type ReviewCorrection, type TranscriptFlag } from "./types.ts";
+import {
+  JOURNAL_STATUSES,
+  type CorrectionOutcome,
+  type JournalSeverity,
+  type QuestionTag,
+  type ReviewCorrection,
+  type TranscriptFlag,
+} from "./types.ts";
 
 // Invented sentences only: the repo is public (docs/plans/10-journal.md, "Not doing").
 const TEXT = "昨日は雨が降りましたから、家で本を読みました。本は面白いでした。";
@@ -537,4 +545,86 @@ test("prepareCorrections never caps kanji-recall notes for circled words", () =>
   assert.equal(corrections.filter((c) => c.category === "kanji-recall").length, 4);
   assert.equal(corrections.filter((c) => c.category === "word-choice").length, MAX_UNNATURAL);
   assert.equal(overCap, 1);
+});
+
+// ---- evidence -------------------------------------------------------------------------------
+
+const tag = (text: string, itemId: string | null, kind: QuestionTag["kind"] = "grammar"): QuestionTag => ({ kind, text, itemId });
+const TAKEN = new Date("2026-12-20T03:00:00.000Z");
+const evidenceEntry = (usedWell: { quote: string; note: string; tags: QuestionTag[] }[] = []) => ({ id: "entry-1", takenAt: TAKEN, usedWell });
+
+test("buildJournalEvidence: one exposure row per resolved tag, dated when the entry was written", () => {
+  const rows = buildJournalEvidence(evidenceEntry(), [{ id: "c1", outcome: "revealed", tags: [tag("〜から", "item-kara")] }]);
+  assert.deepEqual(rows, [
+    {
+      itemId: "item-kara",
+      source: "journal",
+      kind: "exposure",
+      correct: false,
+      occurredAt: TAKEN,
+      meta: { entryId: "entry-1", correctionId: "c1", production: true },
+    },
+  ]);
+});
+
+test("buildJournalEvidence: dismissed corrections and unresolved tags write nothing", () => {
+  const rows = buildJournalEvidence(evidenceEntry(), [
+    { id: "c1", outcome: "dismissed", tags: [tag("〜から", "item-kara")] },
+    { id: "c2", outcome: "revealed", tags: [tag("〜ので", null)] },
+    { id: "c3", outcome: "self-fixed", tags: [] },
+    { id: "c4", outcome: "open", tags: null },
+  ]);
+  assert.deepEqual(rows, []);
+});
+
+test("buildJournalEvidence: every non-dismissed outcome counts, kanji-recall like any other", () => {
+  const rows = buildJournalEvidence(evidenceEntry(), [
+    { id: "c1", outcome: "self-fixed", tags: [tag("雨", "item-ame", "vocab")] },
+    { id: "c2", outcome: "revealed", tags: [tag("読む", "item-yomu", "vocab")] },
+    { id: "c3", outcome: "open", tags: [tag("〜てしまう", "item-teshimau")] },
+  ]);
+  assert.deepEqual(
+    rows.map((r) => [r.meta.correctionId, r.itemId, r.correct]),
+    [
+      ["c1", "item-ame", false],
+      ["c2", "item-yomu", false],
+      ["c3", "item-teshimau", false],
+    ],
+  );
+});
+
+test("buildJournalEvidence: a two-tag correction (needed and produced) writes one row per resolved tag, each item once", () => {
+  const rows = buildJournalEvidence(evidenceEntry(), [
+    { id: "c1", outcome: "revealed", tags: [tag("〜はず", "item-hazu"), tag("〜つもり", "item-tsumori"), tag("〜はず", "item-hazu"), tag("〜べき", null)] },
+  ]);
+  assert.deepEqual(
+    rows.map((r) => r.itemId),
+    ["item-hazu", "item-tsumori"],
+  );
+  assert.ok(rows.every((r) => r.meta.correctionId === "c1" && r.meta.entryId === "entry-1"));
+});
+
+test("buildJournalEvidence: used-well tags write correct: true rows marked usedWell, with no correction id", () => {
+  const rows = buildJournalEvidence(
+    evidenceEntry([
+      { quote: "読みました", note: "Past polite form.", tags: [tag("読む", "item-yomu", "vocab"), tag("〜ました", null)] },
+      { quote: "から", note: "Reason clause.", tags: [tag("から（理由）", "item-kara")] },
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    rows.map((r) => [r.itemId, r.correct, r.meta]),
+    [
+      ["item-yomu", true, { entryId: "entry-1", production: true, usedWell: true }],
+      ["item-kara", true, { entryId: "entry-1", production: true, usedWell: true }],
+    ],
+  );
+});
+
+test("buildJournalEvidence: every row carries the entry id, the key closeEntry deletes by", () => {
+  const rows = buildJournalEvidence(evidenceEntry([{ quote: "家", note: "", tags: [tag("家", "item-ie", "vocab")] }]), [
+    { id: "c1", outcome: "revealed", tags: [tag("〜から", "item-kara")] },
+  ]);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.source === "journal" && r.kind === "exposure" && r.meta.entryId === "entry-1" && r.meta.production === true));
 });

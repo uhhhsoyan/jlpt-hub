@@ -58,6 +58,9 @@ export default async function JournalPage() {
           </Link>
         </div>
         {db.status === "ok" && <StatsStrip stats={db.stats} />}
+        <Link href="/journal/report" className="self-end text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+          Report →
+        </Link>
       </header>
 
       {db.status === "missing_url" ? (
