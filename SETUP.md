@@ -24,7 +24,7 @@ Values that were stored as **Sensitive** on Vercel can never be read back by `en
 
 - **`DATABASE_URL`** — Neon pooled connection string: [console.neon.tech](https://console.neon.tech) → project → Connect, or Vercel → Storage → the Neon database → `.env.local` tab. Generation works without this; **saving/browsing** needs it.
 - **`ANTHROPIC_API_KEY`** — [console.anthropic.com](https://console.anthropic.com) → API keys (existing keys can't be viewed; create a new one). This is **API billing**, separate from any claude.ai Pro/Max subscription. Add a payment method / prepaid credits and set a spend limit while you're there. Generation uses `claude-opus-5-5` (set once in `lib/models.ts`).
-- **`BLOB_READ_WRITE_TOKEN`** *(optional locally)* — Vercel → Storage → the Blob store → `.env.local` tab.
+- **`BLOB_READ_WRITE_TOKEN`** *(optional locally)* — Vercel → Storage → the Blob store → `.env.local` tab. See "Photo uploads" below.
 - **`WANIKANI_TOKEN`** *(optional)* — [wanikani.com/settings/personal_access_tokens](https://www.wanikani.com/settings/personal_access_tokens).
 - **`BUNPRO_API_KEY`** *(optional)* — from [bunpro.jp/settings/api](https://bunpro.jp/settings/api), enables the read-only Bunpro grammar sync (see `docs/plans/05-bunpro-sync.md`).
 - **`BETTER_AUTH_SECRET`**, **`BETTER_AUTH_URL`**, **`HUB_OWNER_EMAIL`**, **`AUTH_TRUSTED_ORIGINS`** — the login; see "Auth" below.
@@ -228,6 +228,27 @@ Words the learner did not know, wherever they came up, for Anki later: `/queue` 
 (review, export TSV, mark carded / known / skipped). Fed by `vocab_gaps` on logged attempts and
 the `queue_vocab` MCP tool. Table `vocab_queue` (`npm run db:push`); the pre-queue "→ Anki"
 insights are imported once with `npm run db:backfill-queue`. See `docs/plans/09-vocab-queue.md`.
+
+## Photo uploads
+
+Practice sessions (and journal photos) are uploaded **from the browser**, not through a server
+action: Next caps an action body at 1 MB and Vercel a function request at 4.5 MB, so phone
+photos sent through an action fail. The form downscales each photo to JPEG (longest edge
+2000 px), asks `POST /api/upload` (signed in only) for a short-lived Blob token, uploads
+straight to Vercel Blob, and passes only the resulting URLs to the action. Paths are
+`practice/<uuid>/page-N.jpg` and `journal/<uuid>/page-N.jpg` (`lib/upload-paths.ts`); the
+uuid becomes the session or entry id.
+
+- **Without `BLOB_READ_WRITE_TOKEN`** (plain `npm run dev`): the browser POSTs the bytes to
+  `/api/upload?pathname=…` instead, and they are written under `public/practice/` or
+  `public/journal/` (both gitignored).
+- **Preview deployments have no `BLOB_READ_WRITE_TOKEN` today** (only Production does), so
+  photo uploads on preview URLs fail (the fallback can't write to a deployed filesystem)
+  until the token is added there:
+  `VERCEL_ENVS=preview npm run env:set -- BLOB_READ_WRITE_TOKEN` (paste the token from Vercel
+  → Storage → the Blob store), then redeploy the preview.
+- HEIC is left out of the file picker's `accept`, so iPhone Safari hands over a JPEG; the
+  server still refuses any type other than JPEG, PNG or WebP.
 
 ## Journal
 

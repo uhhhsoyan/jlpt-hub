@@ -1,6 +1,5 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { revalidatePath } from "next/cache";
@@ -9,97 +8,79 @@ import { getDb } from "@/lib/db";
 import { practiceSessions, practiceQuestions, questionItems, observations } from "@/lib/db/schema";
 import { extractQuestions, type PracticeImage } from "@/lib/practice-extract";
 import { resolveTags } from "@/lib/resolve-items";
-import { deleteStoredFiles, storeFile } from "@/lib/storage";
+import { deleteStoredFiles } from "@/lib/storage";
+import { loadImageAsBase64 } from "@/lib/image-fetch";
+import { validateUploadSet } from "@/lib/upload-paths";
 import { getStudySourceBySlug } from "@/lib/study-sources-db";
 import type { QuestionTag } from "@/lib/types";
 import { errChain, firstLine } from "@/app/workshop/db-error";
 import { requireActionSession } from "@/lib/auth";
 
-const MAX_IMAGES = 8;
-const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
-
-const EXT_BY_MIME: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-};
-
 export type CreateSessionResult = { ok: true; sessionId: string } | { ok: false; error: string };
 
+/** What the new-session form sends: its fields, plus the photos it already uploaded. */
+export interface CreateSessionInput {
+  label: string;
+  sourceSlug?: string;
+  sourceName?: string;
+  /** YYYY-MM-DD; today when empty. */
+  takenAt?: string;
+  /**
+   * Stored paths from app/_upload/upload-image.ts, in page order: Blob URLs, or local
+   * `/practice/<id>/page-N.jpg` paths without BLOB_READ_WRITE_TOKEN. The shared `<id>`, made
+   * by the form, becomes the session id.
+   */
+  imagePaths: string[];
+}
+
 /**
- * NOTE: with BLOB_READ_WRITE_TOKEN set, images are uploaded to Vercel Blob and this
- * feature works when deployed. Without it, images fall back to public/practice/<sessionId>/
- * like before — fine for local use, but public/ writes don't survive a Vercel deploy (the
- * filesystem is read-only/ephemeral there). See lib/storage.ts.
+ * Photos arrive as URLs, never bytes: the form downscales and uploads them first (Next caps a
+ * server action body at 1 MB). Every early failure deletes those uploads, so an abandoned
+ * session leaves nothing behind in storage.
  */
-export async function createSession(formData: FormData): Promise<CreateSessionResult> {
+export async function createSession(input: CreateSessionInput): Promise<CreateSessionResult> {
   await requireActionSession();
-  const label = String(formData.get("label") ?? "").trim();
-  if (!label) return { ok: false, error: "Give this session a label." };
+  const upload = validateUploadSet(input?.imagePaths, "practice");
+  if (!upload.ok) return { ok: false, error: upload.error };
+  const { id: sessionId, paths: imagePaths } = upload;
+  // A replayed id must not reach the cleanup below: those photos belong to the existing session.
+  try {
+    const [taken] = await getDb().select({ id: practiceSessions.id }).from(practiceSessions).where(eq(practiceSessions.id, sessionId));
+    if (taken) return { ok: false, error: "Those photos already belong to a session. Reload the page and try again." };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+  const fail = async (error: string): Promise<CreateSessionResult> => {
+    await deleteStoredFiles(imagePaths);
+    return { ok: false, error };
+  };
+
+  const label = String(input.label ?? "").trim();
+  if (!label) return fail("Give this session a label.");
 
   // Catalog source from the picker (slug) plus free-text detail (lesson / page) kept in source_name.
-  const sourceSlug = String(formData.get("sourceSlug") ?? "").trim();
-  const sourceNameRaw = String(formData.get("sourceName") ?? "").trim();
+  const sourceSlug = String(input.sourceSlug ?? "").trim();
+  const sourceNameRaw = String(input.sourceName ?? "").trim();
   const sourceName = sourceNameRaw || null;
   let source: { id: string; name: string } | null = null;
   if (sourceSlug) {
     try {
       const row = await getStudySourceBySlug(sourceSlug);
-      if (!row) return { ok: false, error: "That source is no longer in the catalog — reload and pick again." };
+      if (!row) return fail("That source is no longer in the catalog — reload and pick again.");
       source = { id: row.id, name: row.name };
     } catch (e) {
-      return { ok: false, error: humanize(e) };
+      return fail(humanize(e));
     }
   }
   const extractionHint = [source?.name, sourceName].filter(Boolean).join(" ") || undefined;
 
-  const takenAtRaw = String(formData.get("takenAt") ?? "").trim();
+  const takenAtRaw = String(input.takenAt ?? "").trim();
   const takenAt = takenAtRaw ? new Date(takenAtRaw) : new Date();
-  if (Number.isNaN(takenAt.getTime())) {
-    return { ok: false, error: "That date doesn't look right." };
-  }
+  if (Number.isNaN(takenAt.getTime())) return fail("That date doesn't look right.");
 
-  const files = formData.getAll("images").filter((f): f is File => f instanceof File && f.size > 0);
-  if (files.length === 0) return { ok: false, error: "Add at least one photo." };
-  if (files.length > MAX_IMAGES) return { ok: false, error: `Add at most ${MAX_IMAGES} photos.` };
-
-  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
-  if (totalBytes > MAX_TOTAL_BYTES) {
-    return { ok: false, error: "Those photos are too large together — keep it under 20MB total." };
-  }
-
-  const heic = files.find((f) => /hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name));
-  if (heic) {
-    return {
-      ok: false,
-      error:
-        "HEIC photos aren't supported — Claude can't read them. Convert to JPEG or PNG first (on iPhone: Settings > Camera > Formats > Most Compatible, or share the photo as JPEG).",
-    };
-  }
-
-  const exts: string[] = [];
-  for (const f of files) {
-    const ext = EXT_BY_MIME[f.type];
-    if (!ext) {
-      return { ok: false, error: `Unsupported image type: ${f.type || "unknown"}. Use JPEG, PNG, or WebP.` };
-    }
-    exts.push(ext);
-  }
-
-  const sessionId = randomUUID();
-  const dir = path.join(process.cwd(), "public", "practice", sessionId);
-
-  const imagePaths: string[] = [];
   try {
-    const images: PracticeImage[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const buf = Buffer.from(await file.arrayBuffer());
-      const filename = `page-${i + 1}.${exts[i]}`;
-      const storedPath = await storeFile(`practice/${sessionId}/${filename}`, buf, file.type);
-      imagePaths.push(storedPath);
-      images.push({ mediaType: file.type, base64: buf.toString("base64") });
-    }
+    // Read back through the one loader the journal uses too; it rejects anything but JPEG/PNG/WebP.
+    const images: PracticeImage[] = await Promise.all(imagePaths.map((p) => loadImageAsBase64(p)));
 
     const extracted = (await extractQuestions(images, { sourceName: extractionHint, label })).sort(
       (a, b) => a.number - b.number,
@@ -164,7 +145,6 @@ export async function createSession(formData: FormData): Promise<CreateSessionRe
     return { ok: true, sessionId };
   } catch (e) {
     await deleteStoredFiles(imagePaths);
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
     return { ok: false, error: humanize(e) };
   }
 }

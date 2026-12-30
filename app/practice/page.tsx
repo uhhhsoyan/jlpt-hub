@@ -10,6 +10,7 @@ import { StatusBadge } from "./status-badge";
 import { WeakPointsPanel } from "./weak-points-panel";
 import { deleteSession } from "./actions";
 import { requireSession } from "@/lib/auth";
+import { blobEnabled } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -111,7 +112,7 @@ export default async function PracticePage() {
         </p>
       </header>
 
-      <NewSessionForm sources={sources} />
+      <NewSessionForm sources={sources} blobEnabled={blobEnabled()} />
 
       <section className="flex flex-col gap-3">
         <div className="flex items-baseline justify-between">

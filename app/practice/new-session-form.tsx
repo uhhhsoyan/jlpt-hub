@@ -2,6 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { discardUploads } from "@/app/_upload/actions";
+import { uploadPages } from "@/app/_upload/upload-image";
+import { MAX_UPLOAD_PAGES } from "@/lib/upload-paths";
 import { createSession } from "./actions";
 
 /** Active catalog entries for the source picker (see /sources); plain data so it crosses the client boundary. */
@@ -15,24 +18,62 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function NewSessionForm({ sources }: { sources: SourceOption[] }) {
+const MAX_PAGES = MAX_UPLOAD_PAGES.practice;
+
+type Stage = { kind: "uploading"; index: number; total: number } | { kind: "reading" } | null;
+
+/**
+ * Photos are downscaled and uploaded from the browser first (app/_upload/upload-image.ts),
+ * then createSession gets their URLs: a server action can't take phone photos (1 MB cap).
+ */
+export function NewSessionForm({ sources, blobEnabled }: { sources: SourceOption[]; blobEnabled: boolean }) {
   const router = useRouter();
+  const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [stage, setStage] = useState<Stage>(null);
   const [pending, startTransition] = useTransition();
+  const busy = pending || stage !== null;
 
   function onFilesChange(e: React.ChangeEvent<HTMLInputElement>) {
     previews.forEach((url) => URL.revokeObjectURL(url));
-    const files = Array.from(e.target.files ?? []);
-    setPreviews(files.map((f) => URL.createObjectURL(f)));
+    const picked = Array.from(e.target.files ?? []);
+    setFiles(picked);
+    setPreviews(picked.map((f) => URL.createObjectURL(f)));
+    setError(picked.length > MAX_PAGES ? `Add at most ${MAX_PAGES} photos.` : null);
   }
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    const formData = new FormData(e.currentTarget);
+    if (files.length === 0) return setError("Add at least one photo.");
+    if (files.length > MAX_PAGES) return setError(`Add at most ${MAX_PAGES} photos.`);
+    const form = new FormData(e.currentTarget);
+    const fields = {
+      label: String(form.get("label") ?? ""),
+      sourceSlug: String(form.get("sourceSlug") ?? ""),
+      sourceName: String(form.get("sourceName") ?? ""),
+      takenAt: String(form.get("takenAt") ?? ""),
+    };
     startTransition(async () => {
-      const result = await createSession(formData);
+      // A fresh id per attempt: it names the upload folder and becomes the session id.
+      const sessionId = crypto.randomUUID();
+      const uploaded: string[] = [];
+      try {
+        await uploadPages(files, `practice/${sessionId}`, {
+          blobEnabled,
+          onFile: (index, total) => setStage({ kind: "uploading", index, total }),
+        }, uploaded);
+      } catch (err) {
+        setStage(null);
+        if (uploaded.length > 0) await discardUploads(uploaded).catch(() => {});
+        setError(err instanceof Error ? err.message : "Uploading the photos failed. Try again.");
+        return;
+      }
+      setStage({ kind: "reading" });
+      // On failure the action deletes these uploads itself.
+      const result = await createSession({ ...fields, imagePaths: uploaded });
+      setStage(null);
       if (result.ok) {
         previews.forEach((url) => URL.revokeObjectURL(url));
         router.push(`/practice/${result.sessionId}`);
@@ -115,10 +156,10 @@ export function NewSessionForm({ sources }: { sources: SourceOption[] }) {
         </label>
         <input
           id="images"
-          name="images"
           type="file"
-          accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+          accept="image/jpeg,image/png,image/webp"
           multiple
+          disabled={busy}
           onChange={onFilesChange}
           className="w-full rounded-xl border border-dashed border-neutral-300 bg-white p-2.5 text-sm text-neutral-500 outline-none file:mr-3 file:rounded-lg file:border-0 file:bg-neutral-100 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-neutral-700 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400 dark:file:bg-neutral-800 dark:file:text-neutral-200"
         />
@@ -146,11 +187,16 @@ export function NewSessionForm({ sources }: { sources: SourceOption[] }) {
       <div>
         <button
           type="submit"
-          disabled={pending}
+          disabled={busy || files.length === 0 || files.length > MAX_PAGES}
           className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-40"
         >
-          {pending ? "Reading photos…" : "Create session"}
+          {stage?.kind === "uploading" ? "Uploading…" : stage?.kind === "reading" || pending ? "Reading photos…" : "Create session"}
         </button>
+        {stage?.kind === "uploading" && (
+          <p role="status" className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+            Uploading {stage.index + 1} of {stage.total}…
+          </p>
+        )}
       </div>
     </form>
   );
