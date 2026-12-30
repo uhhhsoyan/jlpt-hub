@@ -441,7 +441,8 @@ export type SessionFeedbackRow = typeof sessionFeedback.$inferSelect;
 // Claude, self-corrected from hints, then revealed. Typed in phase 1; the handwritten columns
 // (transcript_raw, transcript_flags, image_paths) exist now so phase 2 needs no migration.
 // original_text holds the draft while status is `draft` and is frozen once the review runs.
-// No evidence is written from here until phase 3 (on close, as `exposure`).
+// Evidence is written only when an entry is closed, as `exposure` rows with source `journal`
+// (lib/journal.ts closeEntry).
 export const journalEntries = pgTable(
   "journal_entries",
   {

@@ -9,6 +9,8 @@ import {
   type JournalMedium,
   type JournalSeverity,
   type JournalStatus,
+  type JournalUsedWell,
+  type QuestionTag,
   type RecheckResult,
   type RecheckVerdict,
   type ReviewCorrection,
@@ -445,6 +447,56 @@ export function segmentText(text: string, spans: { id: string; start: number; en
 export function isQueueable(c: { category: string; fix: string; tags: { kind: ItemKind }[] }): boolean {
   if (!c.fix.trim()) return false;
   return c.category === "gap" || c.tags.some((t) => t.kind === "vocab");
+}
+
+// ---- Evidence (phase 3) -------------------------------------------------------------------------
+
+/** One `observations` row an entry writes when it is closed. */
+export interface JournalEvidenceRow {
+  itemId: string;
+  source: "journal";
+  kind: "exposure";
+  /** false for a correction (the item he needed, or the one he produced); true for a used-well note. */
+  correct: boolean;
+  occurredAt: Date;
+  /** `entryId` is the idempotency key: closing again deletes every row carrying it first. */
+  meta: { entryId: string; production: true; correctionId?: string; usedWell?: true };
+}
+
+/** The resolved item ids among a tag list, each once, in tag order. Unresolved tags write nothing. */
+function resolvedItemIds(tags: QuestionTag[] | null | undefined): string[] {
+  const out: string[] = [];
+  for (const t of tags ?? []) if (t.itemId && !out.includes(t.itemId)) out.push(t.itemId);
+  return out;
+}
+
+/**
+ * The evidence a closed entry writes (docs/plans/10-journal.md, "Evidence"): one `exposure`
+ * row per resolved tag of every correction that is not dismissed (`correct: false`; a
+ * correction tagged with the needed item and the one he produced writes one row for each),
+ * and one per resolved tag of every used-well note (`correct: true`). Exposure keeps it out
+ * of accuracy and the weak list (lib/weakness.ts reads `answer` rows only). Every row is
+ * dated `takenAt`, when he wrote the entry, as a practice session's rows are dated when the
+ * page was done rather than when it was confirmed.
+ */
+export function buildJournalEvidence(
+  entry: { id: string; takenAt: Date; usedWell: JournalUsedWell[] | null | undefined },
+  corrections: { id: string; outcome: CorrectionOutcome; tags: QuestionTag[] | null | undefined }[],
+): JournalEvidenceRow[] {
+  const rows: JournalEvidenceRow[] = [];
+  const base = { source: "journal" as const, kind: "exposure" as const, occurredAt: entry.takenAt };
+  for (const c of corrections) {
+    if (c.outcome === "dismissed") continue;
+    for (const itemId of resolvedItemIds(c.tags)) {
+      rows.push({ ...base, itemId, correct: false, meta: { entryId: entry.id, correctionId: c.id, production: true } });
+    }
+  }
+  for (const u of entry.usedWell ?? []) {
+    for (const itemId of resolvedItemIds(u.tags)) {
+      rows.push({ ...base, itemId, correct: true, meta: { entryId: entry.id, production: true, usedWell: true } });
+    }
+  }
+  return rows;
 }
 
 // ---- Model results -----------------------------------------------------------------------------

@@ -339,7 +339,7 @@ export async function queueJournalWord(correctionId: string): Promise<QueueWordR
     }
     const result = await queueVocab(
       [{ text: correction.fix, reading: correction.fixReading, context: correction.quote }],
-      { at: new Date(), surface: "hub", label: `Journal ${entry.entryDate}` },
+      { at: new Date(), surface: "hub", label: `Journal ${entry.entryDate}`, entryId: entry.id },
     );
     const word = result.words[0];
     if (!word) return { ok: false, error: "Nothing to queue." };
@@ -358,10 +358,12 @@ export async function closeJournalEntry(id: string): Promise<ActionResult> {
     const entry = await getEntryRow(id);
     if (!entry) return { ok: false, error: "That entry no longer exists." };
     assertTransition(entry.status, "closed", entry.medium);
-    // phase 3: evidence — write the entry's observations here (exposure rows for each
-    // non-dismissed correction and each used-well tag), idempotently, as confirmSession does.
-    await closeEntry(id);
+    // Evidence is written with the status change (lib/journal.ts closeEntry), never at review time.
+    const result = await closeEntry(id);
+    if (!result.closed) return { ok: false, error: "This entry changed while it was being closed. Reload the page." };
     revalidateEntry(id);
+    revalidatePath("/journal/report");
+    revalidatePath("/library");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: humanize(e) };

@@ -64,7 +64,9 @@ export type ObservationSource =
   | "workshop"
   | "sprint"
   | "anki"
-  | "manual";
+  | "manual"
+  /** Journal corrections and used-well notes, written as `exposure` when an entry is closed (lib/journal.ts). */
+  | "journal";
 
 /** External services that sync evidence in; each can be disabled and purged independently. */
 export type IntegrationSource = "wanikani" | "bunpro";
@@ -255,7 +257,7 @@ export const STUDY_SOURCE_KIND_LABEL: Record<StudySourceKind, string> = {
 };
 
 /** What a study-log entry records: activity that produced no graded answers. */
-export const STUDY_ACTIVITIES = ["reading", "listening", "review", "lesson", "drill", "other"] as const;
+export const STUDY_ACTIVITIES = ["reading", "listening", "review", "lesson", "drill", "writing", "other"] as const;
 export type StudyActivity = (typeof STUDY_ACTIVITIES)[number];
 
 export const STUDY_ACTIVITY_LABEL: Record<StudyActivity, string> = {
@@ -264,6 +266,7 @@ export const STUDY_ACTIVITY_LABEL: Record<StudyActivity, string> = {
   review: "Review",
   lesson: "Lesson",
   drill: "Drill",
+  writing: "Writing",
   other: "Other",
 };
 
@@ -309,6 +312,11 @@ export interface VocabSighting {
    * effectiveAsMet (lib/vocab-queue-core.ts), never directly.
    */
   asMet?: string | null;
+  /**
+   * The journal entry the word came from ("queue this word", or a journal reviewed in chat).
+   * Optional for the same reason as asMet: older sightings lack the key.
+   */
+  entryId?: string | null;
 }
 
 // ---- Journal (docs/plans/10-journal.md) ---------------------------------------------------

@@ -1,14 +1,16 @@
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, desc, eq, gte, inArray, lte, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import {
   journalCorrections,
   journalEntries,
+  observations,
   type JournalCorrectionRow,
   type JournalEntryRow,
 } from "@/lib/db/schema";
 import {
+  buildJournalEvidence,
   countCorrections,
   entryDateFor,
   entryListText,
@@ -352,22 +354,54 @@ export async function setCorrectionOutcome(id: string, outcome: Extract<Correcti
   await getDb().update(journalCorrections).set({ outcome, updatedAt: new Date() }).where(eq(journalCorrections.id, id));
 }
 
-/** Close a revealed entry. */
-export async function closeEntry(id: string): Promise<void> {
-  const now = new Date();
-  await getDb()
-    .update(journalEntries)
-    .set({ status: "closed", closedAt: now, updatedAt: now })
-    .where(and(eq(journalEntries.id, id), eq(journalEntries.status, "revealed")));
+/** Every evidence row an entry wrote: the idempotency key of closeEntry, and what deleteEntry removes. */
+function journalEvidenceOf(id: string) {
+  return and(eq(observations.source, "journal"), sql`${observations.meta}->>'entryId' = ${id}`);
 }
 
-/** Delete an entry, its corrections (cascade) and any stored photos. */
+export interface CloseResult {
+  /** False when the entry is gone or not revealed (or already closed). */
+  closed: boolean;
+  /** Evidence rows written (lib/journal-core.ts buildJournalEvidence). */
+  evidence: number;
+}
+
+/**
+ * Close a revealed entry and write its evidence, in one transaction: delete the entry's
+ * earlier `journal` observations, insert the new ones, set the status. Idempotent like
+ * confirmSession: on an entry that is already closed it rewrites the evidence and keeps
+ * `closed_at` (not a UI path; the connector and a repair script can use it).
+ */
+export async function closeEntry(id: string, now: Date = new Date()): Promise<CloseResult> {
+  const found = await getEntry(id);
+  if (!found || (found.entry.status !== "revealed" && found.entry.status !== "closed")) return { closed: false, evidence: 0 };
+  const { entry, corrections } = found;
+  const rows = buildJournalEvidence(entry, corrections);
+  const db = getDb();
+  const clear = db.delete(observations).where(journalEvidenceOf(id));
+  const update = db
+    .update(journalEntries)
+    .set({ status: "closed", closedAt: entry.closedAt ?? now, updatedAt: now })
+    .where(and(eq(journalEntries.id, id), inArray(journalEntries.status, ["revealed", "closed"])))
+    .returning({ id: journalEntries.id });
+  if (rows.length === 0) {
+    const [, updated] = await db.batch([clear, update]);
+    return { closed: updated.length > 0, evidence: 0 };
+  }
+  const [, , updated] = await db.batch([clear, db.insert(observations).values(rows), update]);
+  return { closed: updated.length > 0, evidence: rows.length };
+}
+
+/** Delete an entry, its corrections (cascade), its evidence and any stored photos. */
 export async function deleteEntry(id: string): Promise<boolean> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return false;
   const db = getDb();
-  const [row] = await db.delete(journalEntries).where(eq(journalEntries.id, id)).returning({ imagePaths: journalEntries.imagePaths });
+  const [, deleted] = await db.batch([
+    db.delete(observations).where(journalEvidenceOf(id)),
+    db.delete(journalEntries).where(eq(journalEntries.id, id)).returning({ imagePaths: journalEntries.imagePaths }),
+  ]);
+  const [row] = deleted;
   if (!row) return false;
-  // phase 3: evidence — also delete observations where source = 'journal' and meta->>'entryId' = id.
   // Blob URLs and local /journal/<id>/page-N.jpg paths alike; then the empty local folder, if any.
   await deleteStoredFiles(row.imagePaths);
   await rm(path.join(process.cwd(), "public", "journal", id), { recursive: true, force: true }).catch(() => {});
