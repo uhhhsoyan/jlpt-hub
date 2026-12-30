@@ -95,7 +95,7 @@ export default async function JournalPage() {
                         <JournalStatusBadge status={e.status} />
                       </div>
                       <p lang="ja" className="truncate text-[16px] leading-snug text-neutral-900 dark:text-neutral-50">
-                        {e.firstLine || "(empty)"}
+                        {e.firstLine || (e.medium === "handwritten" ? "(photo, not read yet)" : "(empty)")}
                       </p>
                       <p className="text-xs text-neutral-500 dark:text-neutral-400">{countsLine(e)}</p>
                     </Link>

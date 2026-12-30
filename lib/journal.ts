@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import path from "node:path";
 import { and, asc, desc, eq, gte, inArray, lte, ne } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import {
@@ -9,6 +11,7 @@ import {
 import {
   countCorrections,
   entryDateFor,
+  entryListText,
   firstLine,
   isOnFeed,
   journalStats,
@@ -25,6 +28,7 @@ import type {
   QuestionTag,
   ReviewCorrection,
   RevisionNote,
+  TranscribeResult,
 } from "@/lib/types";
 
 /**
@@ -55,12 +59,76 @@ export async function createDraft(input: DraftInput, now: Date = new Date()): Pr
   return row.id;
 }
 
-/** Saves a draft's text and intent. False when the entry is gone or no longer a draft. */
+export interface HandwrittenDraftInput {
+  /** The uuid the compose form made for the upload folder (`journal/<id>/…`). */
+  id: string;
+  imagePaths: string[];
+  intent: string | null;
+}
+
+/**
+ * A new handwritten draft holding its uploaded photos, dated the learner's day. Idempotent
+ * on the id, so a retry after a failed transcription doesn't trip over its own row: returns
+ * false when the entry already existed (and leaves it alone).
+ */
+export async function createHandwrittenDraft(input: HandwrittenDraftInput, now: Date = new Date()): Promise<boolean> {
+  const rows = await getDb()
+    .insert(journalEntries)
+    .values({
+      id: input.id,
+      entryDate: entryDateFor(now),
+      medium: "handwritten",
+      status: "draft",
+      originalText: "",
+      intent: input.intent,
+      imagePaths: input.imagePaths,
+      takenAt: now,
+    })
+    .onConflictDoNothing({ target: journalEntries.id })
+    .returning({ id: journalEntries.id });
+  return rows.length > 0;
+}
+
+/**
+ * Stores a transcription and moves the entry to `transcript_review`. Clears original_text so
+ * the review form starts from the new transcript (a retry replaces any earlier edits). Only a
+ * handwritten draft or an entry already in transcription review; false otherwise.
+ */
+export async function storeTranscript(id: string, result: TranscribeResult): Promise<boolean> {
+  const rows = await getDb()
+    .update(journalEntries)
+    .set({ status: "transcript_review", transcriptRaw: result.text, transcriptFlags: result.flags, originalText: "", updatedAt: new Date() })
+    .where(
+      and(
+        eq(journalEntries.id, id),
+        eq(journalEntries.medium, "handwritten"),
+        inArray(journalEntries.status, ["draft", "transcript_review"]),
+      ),
+    )
+    .returning({ id: journalEntries.id });
+  return rows.length > 0;
+}
+
+/**
+ * Saves his edited transcription (and intent) before the review runs, so a failed review
+ * never loses the edits. Transcription review only.
+ */
+export async function saveTranscriptEdit(id: string, input: DraftInput): Promise<boolean> {
+  const rows = await getDb()
+    .update(journalEntries)
+    .set({ originalText: input.text, intent: input.intent, updatedAt: new Date() })
+    .where(and(eq(journalEntries.id, id), eq(journalEntries.status, "transcript_review")))
+    .returning({ id: journalEntries.id });
+  return rows.length > 0;
+}
+
+/** Saves a typed draft's text and intent. False when the entry is gone, handwritten, or no longer a draft. */
 export async function saveDraft(id: string, input: DraftInput): Promise<boolean> {
   const rows = await getDb()
     .update(journalEntries)
     .set({ originalText: input.text, intent: input.intent, updatedAt: new Date() })
-    .where(and(eq(journalEntries.id, id), eq(journalEntries.status, "draft")))
+    // Typed only: a handwritten draft gets its text from the transcription, never from this form.
+    .where(and(eq(journalEntries.id, id), eq(journalEntries.status, "draft"), eq(journalEntries.medium, "typed")))
     .returning({ id: journalEntries.id });
   return rows.length > 0;
 }
@@ -121,6 +189,7 @@ async function loadListEntries(where?: ReturnType<typeof and>): Promise<JournalL
       medium: journalEntries.medium,
       status: journalEntries.status,
       originalText: journalEntries.originalText,
+      transcriptRaw: journalEntries.transcriptRaw,
       createdAt: journalEntries.createdAt,
     })
     .from(journalEntries)
@@ -142,7 +211,7 @@ async function loadListEntries(where?: ReturnType<typeof and>): Promise<JournalL
     entryDate: e.entryDate,
     medium: e.medium,
     status: e.status,
-    firstLine: firstLine(e.originalText),
+    firstLine: firstLine(entryListText(e)),
     counts: countCorrections(byEntry.get(e.id) ?? []),
     createdAt: e.createdAt,
   }));
@@ -294,10 +363,13 @@ export async function closeEntry(id: string): Promise<void> {
 
 /** Delete an entry, its corrections (cascade) and any stored photos. */
 export async function deleteEntry(id: string): Promise<boolean> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return false;
   const db = getDb();
   const [row] = await db.delete(journalEntries).where(eq(journalEntries.id, id)).returning({ imagePaths: journalEntries.imagePaths });
   if (!row) return false;
   // phase 3: evidence — also delete observations where source = 'journal' and meta->>'entryId' = id.
+  // Blob URLs and local /journal/<id>/page-N.jpg paths alike; then the empty local folder, if any.
   await deleteStoredFiles(row.imagePaths);
+  await rm(path.join(process.cwd(), "public", "journal", id), { recursive: true, force: true }).catch(() => {});
   return true;
 }

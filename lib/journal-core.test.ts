@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import {
   anchorCorrections,
   assertTransition,
+  canTranscribe,
   canTransition,
+  circledWords,
   countCorrections,
+  entryListText,
   entryDateFor,
   findOccurrence,
   firstLine,
@@ -17,17 +20,20 @@ import {
   MAX_UNNATURAL,
   monthLabel,
   normalizeCategory,
+  MAX_FLAG_ALTERNATIVES,
   parseRecheckResult,
+  parseTranscribeResult,
   parseReviewResult,
   prepareCorrections,
   recheckOutcomes,
   segmentText,
   selfFixRate,
   toHint,
+  transcriptSegments,
   weekStart,
   type CorrectionCounts,
 } from "./journal-core.ts";
-import { JOURNAL_STATUSES, type CorrectionOutcome, type JournalSeverity, type ReviewCorrection } from "./types.ts";
+import { JOURNAL_STATUSES, type CorrectionOutcome, type JournalSeverity, type ReviewCorrection, type TranscriptFlag } from "./types.ts";
 
 // Invented sentences only: the repo is public (docs/plans/10-journal.md, "Not doing").
 const TEXT = "昨日は雨が降りましたから、家で本を読みました。本は面白いでした。";
@@ -412,4 +418,123 @@ test("parseRecheckResult keeps verdicts for asked positions only, first wins", (
   ]);
   assert.deepEqual(r.newErrors, [{ quote: "読みまた", note: "Missing し: 読みました." }]);
   assert.throws(() => parseRecheckResult({ verdicts: [{ position: 0, verdict: "maybe" }], newErrors: [] }, [0]), /unknown verdict/);
+});
+
+// ---- Handwritten ---------------------------------------------------------------------------------
+
+// Invented page: a wrong particle and a circled kana word, as a learner might write them.
+const PAGE = "きのう、こうえんに[walk]しました。\nとしょかんでほんを　かりました。\n友だちと話しした。";
+
+test("status transitions: the handwritten path goes through transcription review", () => {
+  assert.equal(canTransition("draft", "transcript_review", "handwritten"), true);
+  assert.equal(canTransition("transcript_review", "hints", "handwritten"), true);
+  assert.equal(canTransition("hints", "revealed", "handwritten"), true);
+  assert.equal(canTransition("revealed", "closed", "handwritten"), true);
+  // No shortcuts and no going back.
+  assert.equal(canTransition("draft", "hints", "handwritten"), false);
+  assert.equal(canTransition("transcript_review", "draft", "handwritten"), false);
+  assert.equal(canTransition("transcript_review", "revealed", "handwritten"), false);
+  assert.equal(canTransition("hints", "transcript_review", "handwritten"), false);
+  // A typed entry never enters or leaves transcription review.
+  assert.equal(canTransition("transcript_review", "hints", "typed"), false);
+  assert.throws(() => assertTransition("hints", "transcript_review", "handwritten"), /Reload the page/);
+  assert.throws(() => assertTransition("draft", "hints", "handwritten"), /draft/);
+});
+
+test("canTranscribe: handwritten drafts and transcription review only", () => {
+  assert.equal(canTranscribe("draft", "handwritten"), true);
+  assert.equal(canTranscribe("transcript_review", "handwritten"), true);
+  for (const st of ["hints", "revealed", "closed"] as const) assert.equal(canTranscribe(st, "handwritten"), false, st);
+  for (const st of JOURNAL_STATUSES) assert.equal(canTranscribe(st, "typed"), false, st);
+});
+
+test("entryListText: transcript before confirmation, original text after", () => {
+  const base = { originalText: "確認した文", transcriptRaw: "読み取った文" };
+  assert.equal(entryListText({ ...base, medium: "handwritten", status: "draft", transcriptRaw: null }), "");
+  assert.equal(entryListText({ ...base, medium: "handwritten", status: "draft" }), "読み取った文");
+  assert.equal(entryListText({ ...base, medium: "handwritten", status: "transcript_review" }), "読み取った文");
+  for (const st of ["hints", "revealed", "closed"] as const) {
+    assert.equal(entryListText({ ...base, medium: "handwritten", status: st }), "確認した文", st);
+  }
+  assert.equal(entryListText({ ...base, medium: "typed", status: "draft" }), "確認した文");
+  assert.equal(entryListText({ ...base, medium: "typed", status: "hints" }), "確認した文");
+});
+
+test("parseTranscribeResult keeps the text as written, line breaks and brackets included", () => {
+  const r = parseTranscribeResult({ text: `\r\n${PAGE.replace(/\n/g, "\r\n")}  \n`, flags: [] });
+  assert.equal(r.text, PAGE);
+  assert.equal(r.text.split("\n").length, 3);
+  assert.ok(r.text.includes("[walk]"));
+  assert.deepEqual(r.flags, []);
+});
+
+test("parseTranscribeResult: flags anchored in the text, deduped, circled ones without alternatives", () => {
+  const r = parseTranscribeResult({
+    text: PAGE,
+    flags: [
+      { quote: "話しした", alternatives: ["話した", " 話した ", "話しした", "", 3], note: " the し may be a stray stroke ", kind: "uncertain" },
+      { quote: "としょかん", alternatives: ["図書館"], note: "circled", kind: "circled" },
+      { quote: "としょかん", alternatives: [], note: "again", kind: "circled" },
+      { quote: "図書館", alternatives: [], note: "not on the page", kind: "circled" },
+      { quote: "   ", alternatives: [], note: "blank", kind: "uncertain" },
+      { quote: "友", alternatives: ["反", "支", "左", "右", "有"], note: "", kind: "uncertain" },
+    ],
+  });
+  assert.deepEqual(r.flags, [
+    { quote: "話しした", alternatives: ["話した"], note: "the し may be a stray stroke", kind: "uncertain" },
+    { quote: "としょかん", alternatives: [], note: "circled", kind: "circled" },
+    { quote: "友", alternatives: ["反", "支", "左", "右"].slice(0, MAX_FLAG_ALTERNATIVES), note: "", kind: "uncertain" },
+  ]);
+});
+
+test("parseTranscribeResult rejects a malformed or empty result", () => {
+  assert.throws(() => parseTranscribeResult(null), /not an object/);
+  assert.throws(() => parseTranscribeResult({ flags: [] }), /missing "text"/);
+  assert.throws(() => parseTranscribeResult({ text: "  \n ", flags: [] }), /empty/);
+  assert.throws(() => parseTranscribeResult({ text: PAGE }), /missing "flags"/);
+  assert.throws(() => parseTranscribeResult({ text: PAGE, flags: ["x"] }), /not an object/);
+  assert.throws(() => parseTranscribeResult({ text: PAGE, flags: [{ quote: "友", alternatives: [], note: "", kind: "guess" }] }), /unknown kind/);
+});
+
+test("circledWords: circled flags still in the confirmed text, once each", () => {
+  const flags: TranscriptFlag[] = [
+    { quote: "としょかん", alternatives: [], note: "", kind: "circled" },
+    { quote: "話しした", alternatives: ["話した"], note: "", kind: "uncertain" },
+    { quote: "こうえん", alternatives: [], note: "", kind: "circled" },
+    { quote: "としょかん", alternatives: [], note: "", kind: "circled" },
+  ];
+  assert.deepEqual(circledWords(PAGE, flags), ["としょかん", "こうえん"]);
+  // He wrote the kanji while confirming: that word is no longer asked about.
+  assert.deepEqual(circledWords(PAGE.replace("こうえん", "公園"), flags), ["としょかん"]);
+  assert.deepEqual(circledWords(PAGE, null), []);
+});
+
+test("transcriptSegments marks the first occurrence of each uncertain quote only", () => {
+  const text = "ほんをよみました。ほんはおもしろかった。";
+  const flags: TranscriptFlag[] = [
+    { quote: "よみ", alternatives: ["のみ"], note: "", kind: "uncertain" },
+    { quote: "ほん", alternatives: [], note: "", kind: "circled" },
+    { quote: "おもしろ", alternatives: [], note: "", kind: "uncertain" },
+    { quote: "ない", alternatives: [], note: "", kind: "uncertain" },
+  ];
+  const segs = transcriptSegments(text, flags);
+  assert.equal(segs.map((x) => x.text).join(""), text);
+  assert.deepEqual(
+    segs.filter((x) => x.flags.length > 0).map((x) => [x.text, x.flags]),
+    [
+      ["よみ", [0]],
+      ["おもしろ", [2]],
+    ],
+  );
+  assert.deepEqual(transcriptSegments(text, []), [{ text, flags: [] }]);
+});
+
+test("prepareCorrections never caps kanji-recall notes for circled words", () => {
+  const text = "あめ、かさ、くつ、ほん、いえ。";
+  const recall = ["あめ", "かさ", "くつ", "ほん"].map((q) => correction(q, 0, { severity: "unnatural", category: "kanji-recall" }));
+  const others = Array.from({ length: MAX_UNNATURAL + 1 }, () => correction("いえ", 0, { severity: "unnatural", category: "word-choice" }));
+  const { corrections, overCap } = prepareCorrections(text, [...recall, ...others]);
+  assert.equal(corrections.filter((c) => c.category === "kanji-recall").length, 4);
+  assert.equal(corrections.filter((c) => c.category === "word-choice").length, MAX_UNNATURAL);
+  assert.equal(overCap, 1);
 });
