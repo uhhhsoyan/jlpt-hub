@@ -41,6 +41,8 @@ import type {
   TranscriptFlag,
   RevisionNote,
   JournalUsedWell,
+  OutputCardOrigin,
+  OutputCardStatus,
 } from "@/lib/types";
 
 // One saved study sentence at one level (N5 or N4). A single workshop generation can
@@ -513,6 +515,31 @@ export const journalCorrections = pgTable(
 );
 
 export type JournalCorrectionRow = typeof journalCorrections.$inferSelect;
+
+// Output cards (docs/plans/10-journal.md, phase 3): production cards, English prompt and hint
+// on the front, Japanese and its reading on the back. Made by hand from the Hub (first feeder:
+// a journal correction's sentence or the natural version), reviewed at /journal/cards and
+// exported to Anki; status is the learner's decision, as in vocab_queue. Deleting the source
+// entry or correction keeps the card and nulls the link.
+export const outputCards = pgTable(
+  "output_cards",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    origin: text("origin").$type<OutputCardOrigin>().notNull(),
+    entryId: uuid("entry_id").references(() => journalEntries.id, { onDelete: "set null" }),
+    correctionId: uuid("correction_id").references(() => journalCorrections.id, { onDelete: "set null" }),
+    promptEn: text("prompt_en").notNull(),
+    hint: text("hint"),
+    japanese: text("japanese").notNull(),
+    reading: text("reading").notNull(),
+    status: text("status").$type<OutputCardStatus>().notNull().default("queued"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("output_cards_status").on(t.status, t.createdAt)],
+);
+
+export type OutputCardRow = typeof outputCards.$inferSelect;
 
 // Better Auth's tables (the app login), generated; see the file's header.
 export * from "./auth-schema";

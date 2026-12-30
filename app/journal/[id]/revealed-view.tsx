@@ -6,6 +6,7 @@ import { Furigana } from "@/app/furigana";
 import type { CorrectionOutcome, JournalSeverity, RevisionNote } from "@/lib/types";
 import { closeJournalEntry, queueJournalWord, setJournalCorrectionDismissed } from "../actions";
 import { CARD, ErrorBox, OutcomeBadge, PRIMARY_BUTTON, SEVERITY_DOT, SEVERITY_LABEL } from "../ui";
+import { MakeCard } from "./make-card";
 import { MarkedText, type MarkedSegment } from "./marked-text";
 
 export interface RevealedCorrection {
@@ -42,12 +43,14 @@ interface RevealedViewProps {
   revisionNotes: RevisionNote[];
   natural: { text: string; reading: string | null; gloss: string | null; notes: string | null } | null;
   usedWell: RevealedUsedWell[];
+  /** Output cards already made from this entry: per correction id, and from the natural version. */
+  cards?: { byCorrection: Record<string, number>; natural: number };
 }
 
 type QueueState = { kind: "pending" } | { kind: "done"; message: string } | { kind: "error"; message: string };
 
 export function RevealedView(props: RevealedViewProps) {
-  const { id, readOnly, segments, corrections, counts, dropped, intent, revisedText, revisionNotes, natural, usedWell } = props;
+  const { id, readOnly, segments, corrections, counts, dropped, intent, revisedText, revisionNotes, natural, usedWell, cards } = props;
   const router = useRouter();
   const [selected, setSelected] = useState<string | null>(null);
   const [furigana, setFurigana] = useState(true);
@@ -147,6 +150,7 @@ export function RevealedView(props: RevealedViewProps) {
                       ))}
                     </p>
                   )}
+                  {!dismissed && <MakeCard entryId={id} correctionId={c.id} saved={cards?.byCorrection[c.id] ?? 0} />}
                   {!readOnly && (
                     <div className="flex flex-wrap items-center gap-3 text-xs">
                       {c.queueable && !dismissed && (
@@ -226,6 +230,7 @@ export function RevealedView(props: RevealedViewProps) {
             )}
             {natural.gloss && <p className="text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">{natural.gloss}</p>}
             {natural.notes && <p className="text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">{natural.notes}</p>}
+            <MakeCard entryId={id} correctionId={null} natural={natural} saved={cards?.natural ?? 0} />
           </div>
         </section>
       )}

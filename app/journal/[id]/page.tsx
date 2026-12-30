@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireSession } from "@/lib/auth";
 import { getEntry, type JournalEntryWithCorrections } from "@/lib/journal";
+import { entryCardCounts, type EntryCardCounts } from "@/lib/output-cards";
 import { categoryLabel, countCorrections, isQueueable, segmentText, toHint, transcriptSegments } from "@/lib/journal-core";
 import { dayParts } from "@/lib/study-feed";
 import type { QuestionTag } from "@/lib/types";
@@ -37,6 +38,15 @@ async function load(id: string): Promise<DbState> {
       return { status: "error", detail: "The journal tables don't exist yet — run `npm run db:push`." };
     }
     return { status: "error", detail: firstLine(s) };
+  }
+}
+
+/** Cards already made from the entry; a missing output_cards table (or any read error) just hides the marks. */
+async function loadCardCounts(entryId: string): Promise<EntryCardCounts | undefined> {
+  try {
+    return await entryCardCounts(entryId);
+  } catch {
+    return undefined;
   }
 }
 
@@ -122,6 +132,7 @@ export default async function JournalEntryPage({ params }: { params: Promise<{ i
         revisionNotes={entry.revisionNotes}
         natural={entry.naturalText ? { text: entry.naturalText, reading: entry.naturalReading, gloss: entry.gloss, notes: entry.naturalNotes } : null}
         usedWell={entry.usedWell.map((u) => ({ quote: u.quote, note: u.note, tags: chips(u.tags) }))}
+        cards={await loadCardCounts(entry.id)}
       />
     );
   }

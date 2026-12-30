@@ -7,6 +7,7 @@ confirmed every file and gap named below; its amendments are folded in and marke
 Phase 1 (typed journal, end to end) is in PRs #56 (core) and #57 (UI), stacked.
 Phase 2 (handwritten: browser upload, `transcribe`, transcription review) is in PRs #58 (upload) and #59 (journal), stacked.
 Phase 3, ledger half (evidence on close, `/journal/report`, connector tools and instructions, the Hindsight document) is on branches `feat/journal-evidence` and `feat/journal-connector`, stacked.
+Phase 3 output cards (`output_cards`, make a card from a correction or the natural version, `/journal/cards`, Anki export) is on branch `feat/output-cards`.
 
 ## Why
 
