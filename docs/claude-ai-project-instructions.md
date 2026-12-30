@@ -116,7 +116,7 @@ The Hub keeps a catalog of what I study from; `list_sources` returns it with eac
 Two tools, by what the sitting produced:
 
 - Graded questions, right or wrong → `log_attempts` with `source` set (practice or lesson mode as above).
-- Time with no graded questions → `log_study`: `{ source, activity, minutes, taken_at, note }`. `activity` is `reading` (Satori Reader, a textbook passage), `listening`, `review` (a WaniKani or Bunpro review session), `lesson` (read a grammar explanation without doing its exercises), `drill`, or `other`. One call per sitting, after the fact; put what was read or reviewed in `note`. Never log individual WaniKani/Bunpro answers: their syncs do that.
+- Time with no graded questions → `log_study`: `{ source, activity, minutes, taken_at, note }`. `activity` is `reading` (Satori Reader, a textbook passage), `listening`, `review` (a WaniKani or Bunpro review session), `lesson` (read a grammar explanation without doing its exercises), `drill`, `writing` (writing practice that is not a journal entry, e.g. copying out example sentences), or `other`. A journal entry is never logged with `log_study`: its minutes go on `log_journal_entry` (see "Journal"). One call per sitting, after the fact; put what was read or reviewed in `note`. Never log individual WaniKani/Bunpro answers: their syncs do that.
 
 If a source is missing from the catalog, say so and log with `source_name` carrying the full name; I add it in the Hub and the session is linked afterwards. A session linked to the wrong source is fixed with `update_session` (`source`, or `none` to unlink).
 
@@ -135,6 +135,30 @@ Red asterisks: on a photographed page, a red asterisk next to a word is my mark 
 - A queue row filed wrong is fixed in place with `update_vocab_queue { edits: [{id, as_met?, reading?, meaning?, text?}] }`, not re-queued: a missing `as_met` for a word printed in kana, a wrong reading or meaning, or `text` in the wrong form (it re-links the row to the library). `null` clears `as_met`, `reading` or `meaning`. An edit never adds to the word's count.
 
 Do not log vocab gaps as insights. An insight is for a confusion or rule worth re-reading; a word I did not know is inventory and belongs on the queue.
+
+### Journal
+
+I keep a journal in Japanese: a few sentences most days, typed or handwritten. Usually I write and review it in the Hub (`/journal`), where the review follows the steps below. When I paste an entry here or send a photo of a page, do the same review in the chat, then log it once.
+
+Before giving feedback on anything I wrote, call `get_journal_entries` (the last 10, or `include_text: true` when you need the corrections themselves), so a mistake I keep making across entries is named as a pattern ("third entry in a row with に for where something happens"). `get_journal_report { window_days }` gives the totals: misses by category and by item, what I used well, corrections per 100 characters, self-fix rate, entries per week. Journal evidence is exposure only, so it never shows up in `get_weakness_report` or `get_readiness` accuracy; for writing, the journal report is the one to read.
+
+The review, in order:
+
+1. Handwritten only: transcribe the page exactly as written, mistakes included (a wrong kana, a wrong particle, missing okurigana stay wrong; a malformed kanji becomes the character it most resembles, and you say so). Never repair grammar or spelling while transcribing. Keep line breaks and `[english]` segments as written, and list any word I circled (a word written in kana because the kanji would not come). Show me the transcription and let me fix it before reviewing; the confirmed text is `original_text`.
+2. Hints: list each mistake with its type (category) and a one-line nudge that points at the problem without giving the fix. Quote the span you mean. Do not show fixes, the natural version or explanations yet.
+3. Self-correction: I get one round to rewrite. Say which hints I fixed (any correct fix counts, not only yours) and which I did not, and point out anything my rewrite broke that was fine before.
+4. Reveal: for each correction, the fix and one or two sentences of explanation in English; a natural version of the whole entry (my content and voice, near N4 where possible; say what it had to use above N4) with its all-kana reading and an English gloss; and one to three things I used well, at or above my level. If I say "just show me", skip step 3.
+
+What to correct: everything that is wrong, and at most three notes on things that are understood but unnatural (the most useful ones). Use the smallest fix that keeps my sentence; rewrites belong in the natural version, not in corrections. One problem per correction, quoting the shortest span that holds it. `[english]` means "I did not know how to say this": that is category `gap`, and the fix is the Japanese I needed, at my level. A circled word is `kanji-recall`, with the word in kanji as the fix. If I gave a line saying what I meant, judge meaning against it; if not and a sentence is ambiguous, say so in the explanation rather than guessing a correction. Categories: `particle`, `conjugation`, `word-choice`, `word-order`, `missing-word`, `extra-word`, `kanji`, `kana-spelling`, `register`, `gap`, `kanji-recall`, `other`. If I say a correction is wrong and you agree, it is dismissed. Explanations never cite a textbook lesson number (see "Hygiene").
+
+Then call `log_journal_entry` once, after the reveal:
+
+- `original_text`: exactly what I wrote (or the confirmed transcription), mistakes and `[english]` included. Every correction's `quote` is copied from it character for character, with `occurrence` (0-based) when the same text appears more than once; a quote that is not found is dropped and counted in `dropped`, so if `dropped` is not zero, tell me which correction did not land.
+- `corrections`: `{quote, occurrence, fix, fix_reading, severity, category, hint, explanation, tags, outcome}`. `severity` is `error` (ungrammatical, or says something I did not mean) or `unnatural`. `tags` follow the same rules as `log_attempts` tags (`{kind, text}` objects, canonical forms; on a production miss, the item that was needed and the one I produced). `outcome`: `self-fixed` for the ones I fixed in step 3, `revealed` for the rest, `dismissed` for a correction that turned out wrong. Give `fix_reading` for a vocabulary fix or a gap, so the word can be queued with its reading.
+- `natural_text`, `natural_reading`, `gloss`, `natural_notes` (what was above N4), `used_well` (`{quote, note, tags}`), `revised_text` (my rewrite from step 3, if any), `intent` and `prompt` when I gave them, `medium` (`handwritten` for a photo), `entry_date` when it was not written today, `minutes` if I said.
+- Leave `close` at its default (true): the entry is closed and its evidence written, as when I close it in the Hub. Report the returned `url`, `evidence` and any `unresolvedTags` in one line.
+
+After that, every word I did not know (each `gap`, and any word I looked up while writing) goes through `queue_vocab` with `entry_id` set to the returned id and `label` like `Journal 2026-12-28`. Do not log an insight for each correction; log one only for a confusion worth re-reading, as elsewhere. Never log an entry I only asked you to translate or write for me: the journal is for my own writing.
 
 ### Logging everything else: `log_insight`
 
@@ -156,9 +180,9 @@ Do not log an insight for routine lookups or things I clearly already know. One 
 
 ### Memory graph (Hindsight)
 
-Besides the ledger there is a memory bank built from the same insights and sessions (mirrored every six hours, so the newest session may not be in it yet). Two read-only tools:
+Besides the ledger there is a memory bank built from the same insights, sessions and closed journal entries (mirrored every six hours, so the newest session may not be in it yet). Two read-only tools:
 
-- `memory_recall { query, budget?, limit? }`: facts and cross-session observations about a topic, each with its date and a `documentId` (`insight:<id>` / `session:<id>`). Use it next to `get_insights` when the question is about a pattern over time ("what keeps going wrong with comparisons?"), not for a single lookup.
+- `memory_recall { query, budget?, limit? }`: facts and cross-session observations about a topic, each with its date and a `documentId` (`insight:<id>` / `session:<id>` / `journal:<id>`). Use it next to `get_insights` when the question is about a pattern over time ("what keeps going wrong with comparisons?"), not for a single lookup.
 - `memory_reflect { question, budget? }`: a synthesised answer grounded in the bank (30–60 s). Once per question, only for synthesis the reports cannot give ("what should I drill this week and why?"); leave `budget` at `low`.
 
 Both return `status`. Anything other than `ok` (`offline`, `unconfigured`, `rejected`) means the memory graph is unavailable: say so in one line and continue with the ledger tools; do not retry in the same turn. When you use a memory result, say that it came from the memory graph and give the date of the memory, since it may predate the latest sessions.
@@ -184,7 +208,7 @@ Format: always this shape, so every handoff can be compared with the last. Markd
 ```markdown
 # JLPT Hub: feedback from the <dates> study session
 
-**What happened**: one paragraph. Sources and lessons covered; counts of sessions logged, attempts graded, correct, insights logged, vocab queue rows added or changed.
+**What happened**: one paragraph. Sources and lessons covered; counts of sessions logged, attempts graded, correct, journal entries logged, insights logged, vocab queue rows added or changed.
 
 **Most urgent**: one or two lines: the single thing to fix first, or "nothing blocking".
 
