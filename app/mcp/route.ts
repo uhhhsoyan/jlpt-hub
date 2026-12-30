@@ -21,7 +21,7 @@ import {
 } from "@/lib/ledger";
 import { memoryRecall, memoryReflect, readHindsightConfig } from "@/lib/hindsight";
 import { getReadiness } from "@/lib/readiness";
-import { findItemsBatch } from "@/lib/resolve-items";
+import { findItemsBatch, resolveTags } from "@/lib/resolve-items";
 import { getLessonReview } from "@/lib/lesson-review-db";
 import { listStudySources, logStudy } from "@/lib/study-sources-db";
 import { loadServedInstructions } from "@/lib/served-instructions";
@@ -49,7 +49,32 @@ import {
 } from "@/lib/feedback";
 import { assertNoReservedMetaKeys, normalizeSlips, parseDoneOn, SLIP_KINDS } from "@/lib/attempt-meta";
 import { getAccuracyBySection, getMissesByRootCause, getPracticeWindow, getWeakItems } from "@/lib/weakness";
-import { normalizeRootCause, ROOT_CAUSES, SESSION_MODES, STUDY_ACTIVITIES, VOCAB_QUEUE_STATUSES } from "@/lib/types";
+import { closeEntry, createReviewedEntry, listEntriesWithCorrections, type JournalEntryWithCorrections } from "@/lib/journal";
+import {
+  countCorrections,
+  entryDateFor,
+  entryListText,
+  firstLine as entryFirstLine,
+  MAX_ENTRY_CHARS,
+  MAX_INTENT_CHARS,
+  MAX_USED_WELL,
+  normalizeCategory,
+  prepareCorrections,
+} from "@/lib/journal-core";
+import { getJournalReport } from "@/lib/journal-report";
+import { DEFAULT_REPORT_WINDOW_DAYS } from "@/lib/journal-report-core";
+import {
+  JOURNAL_MEDIA,
+  JOURNAL_SEVERITIES,
+  normalizeRootCause,
+  ROOT_CAUSES,
+  SESSION_MODES,
+  STUDY_ACTIVITIES,
+  VOCAB_QUEUE_STATUSES,
+  type CorrectionOutcome,
+  type QuestionTag,
+  type ReviewCorrection,
+} from "@/lib/types";
 
 /**
  * The study ledger's MCP endpoint (Streamable HTTP, stateless). One long random bearer
@@ -63,7 +88,7 @@ import { normalizeRootCause, ROOT_CAUSES, SESSION_MODES, STUDY_ACTIVITIES, VOCAB
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const SERVER_INFO = { name: "jlpt-hub-study-ledger", version: "1.10.0" };
+const SERVER_INFO = { name: "jlpt-hub-study-ledger", version: "1.11.0" };
 
 /**
  * Sent in the initialize result. Clients differ in whether the model ever sees it, so it is
@@ -244,7 +269,115 @@ const attemptSchema = z.object({
     ),
 });
 
-function buildServer(): McpServer {
+// ---- Journal (lib/journal.ts, docs/plans/10-journal.md) helpers.
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A YYYY-MM-DD that is a real calendar day, or an error naming the field. */
+function parseYmd(raw: string, field: string): string {
+  const d = new Date(`${raw}T12:00:00.000Z`);
+  if (!YMD.test(raw) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw) {
+    throw new Error(`${field} must be a date as YYYY-MM-DD, got "${raw}".`);
+  }
+  return raw;
+}
+
+const tagView = (tags: QuestionTag[]) => tags.map((t) => ({ kind: t.kind, text: t.text, linked: !!t.itemId }));
+
+/** One entry as get_journal_entries returns it; the text, natural version and corrections only with includeText. */
+function journalEntryView({ entry, corrections }: JournalEntryWithCorrections, includeText: boolean, baseUrl: string | null) {
+  const counts = countCorrections(corrections);
+  const view = {
+    id: entry.id,
+    date: entry.entryDate,
+    medium: entry.medium,
+    status: entry.status,
+    surface: entry.surface,
+    firstLine: entryFirstLine(entryListText(entry)),
+    intent: entry.intent,
+    prompt: entry.prompt,
+    minutes: entry.minutes,
+    counts: {
+      corrections: counts.total,
+      errors: counts.errors,
+      unnatural: counts.unnatural,
+      selfFixed: counts.selfFixed,
+      revealed: counts.revealed,
+      open: counts.open,
+      dismissed: counts.dismissed,
+      dropped: entry.droppedCorrections,
+    },
+    closedAt: entry.closedAt?.toISOString() ?? null,
+    url: journalUrl(baseUrl, entry.id),
+  };
+  if (!includeText) return view;
+  return {
+    ...view,
+    originalText: entry.originalText,
+    revisedText: entry.revisedText,
+    naturalText: entry.naturalText,
+    naturalReading: entry.naturalReading,
+    gloss: entry.gloss,
+    naturalNotes: entry.naturalNotes,
+    usedWell: entry.usedWell.map((u) => ({ quote: u.quote, note: u.note, tags: tagView(u.tags) })),
+    revisionNotes: entry.revisionNotes,
+    corrections: corrections.map((c) => ({
+      quote: c.quote,
+      occurrence: c.occurrence,
+      fix: c.fix,
+      fixReading: c.fixReading,
+      severity: c.severity,
+      category: c.category,
+      hint: c.hint,
+      explanation: c.explanation,
+      outcome: c.outcome,
+      tags: tagView(c.tags),
+    })),
+  };
+}
+
+function journalUrl(baseUrl: string | null, id: string): string {
+  return `${baseUrl ?? ""}/journal/${id}`;
+}
+
+const journalTagsSchema = z
+  .array(tagSchema)
+  .default([])
+  .describe(
+    'Library items, each an object {kind, text}, not a string: [{"kind":"grammar","text":"〜てしまう"}]. On a correction, the item that was needed and, when different, the one I produced',
+  );
+
+const journalCorrectionSchema = z.object({
+  quote: z
+    .string()
+    .min(1)
+    .describe("Copied character for character from original_text: the shortest span that holds the problem, one problem per correction. A quote not found in the text is dropped and counted"),
+  occurrence: z.number().int().min(0).optional().describe("Which occurrence of quote in original_text, 0-based, when it repeats; default 0"),
+  fix: z.string().describe("The replacement for quote; empty string = delete it"),
+  fix_reading: z.string().optional().describe("All-kana reading of fix, so the word can be queued with its reading"),
+  severity: z.enum(JOURNAL_SEVERITIES).describe("error = ungrammatical or says something I did not mean; unnatural = understood, but not how it is said"),
+  category: z
+    .string()
+    .min(1)
+    .describe(
+      "Prefer one of: particle, conjugation, word-choice, word-order, missing-word, extra-word, kanji, kana-spelling, register, gap (an [english] segment), kanji-recall (a word I circled because the kanji would not come), other. Any short label is kept, kebab-cased",
+    ),
+  hint: z.string().describe("One line that points at the problem without giving the answer (what the hints step showed)"),
+  explanation: z.string().describe("One or two sentences in English"),
+  tags: journalTagsSchema,
+  outcome: z
+    .enum(["self-fixed", "revealed", "dismissed"])
+    .optional()
+    .describe("self-fixed = I fixed it myself in the self-correction round; revealed (default) = you gave me the fix; dismissed = the correction was wrong and is left out of every count"),
+});
+
+const journalUsedWellSchema = z.object({
+  quote: z.string().describe("What I wrote, as in original_text"),
+  note: z.string().describe("One line on why it is good, at or above my level"),
+  tags: journalTagsSchema,
+});
+
+function buildServer(baseUrl: string | null = null): McpServer {
   const server = new McpServer(SERVER_INFO, { instructions: SERVER_INSTRUCTIONS });
 
   // Read-only and DB-free: serves the block below the first --- in
@@ -815,7 +948,9 @@ function buildServer(): McpServer {
         source: z.string().min(1).describe("Catalog source: slug, name or alias, e.g. 'satori-reader', 'wanikani', 'Genki II'; see list_sources"),
         activity: z
           .enum(STUDY_ACTIVITIES)
-          .describe("reading | listening | review (SRS reviews) | lesson (read the explanation, no exercises) | drill | other"),
+          .describe(
+            "reading | listening | review (SRS reviews) | lesson (read the explanation, no exercises) | drill | writing (writing practice that is not a journal entry; journal entries go through log_journal_entry with minutes) | other",
+          ),
         minutes: z.number().int().min(0).max(24 * 60).optional().describe("How long, if known"),
         taken_at: z.string().describe("ISO date or datetime the study was done, e.g. 2026-11-04"),
         note: z.string().optional().describe("What was read/reviewed, e.g. 'Satori: Kiki-Mimi Radio ep. 3', 'WK level 12 reviews, 85%'"),
@@ -878,13 +1013,172 @@ function buildServer(): McpServer {
     },
   );
 
+  // ---- Journal (lib/journal.ts, docs/plans/10-journal.md): written entries with corrections.
+  // log_journal_entry lands a chat review in the same tables as the app's, through the same
+  // anchoring and the same close-with-evidence path; the report is the /journal/report page's.
+  server.registerTool(
+    "get_journal_entries",
+    {
+      title: "Read journal entries",
+      description:
+        "My journal entries (short pieces of written Japanese, reviewed with corrections), newest first. Call it before giving feedback on my writing, so patterns across entries are visible (the same particle or conjugation missed again), and when I ask about past entries. Default: the last 10 entries with date, medium (typed | handwritten), status (draft | transcript_review | hints | revealed | closed), surface (hub = written in the Hub, claude-ai = reviewed in a chat), firstLine and counts {corrections (not dismissed), errors, unnatural, selfFixed, revealed, open, dismissed, dropped (corrections that did not anchor and were discarded)}. include_text adds originalText, revisedText (my self-correction), naturalText with naturalReading and gloss, naturalNotes, usedWell [{quote, note, tags}], revisionNotes (errors my revision introduced) and corrections [{quote, occurrence, fix, fixReading, severity, category, hint, explanation, outcome, tags}]; each tag is {kind, text, linked}. With id, that entry alone, always with its text. An entry in hints status has open corrections I have not seen the fixes for: do not tell me the fixes unless I ask. Read-only.",
+      inputSchema: {
+        id: z.string().uuid().optional().describe("One entry by id; from, to and limit are ignored"),
+        from: z.string().optional().describe("YYYY-MM-DD, inclusive, on the entry's date"),
+        to: z.string().optional().describe("YYYY-MM-DD, inclusive"),
+        limit: z.number().int().min(1).max(50).default(10),
+        include_text: z.boolean().default(false).describe("Also return the texts, the natural version and every correction"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      try {
+        const rows = await listEntriesWithCorrections({
+          id: args.id,
+          from: args.from ? parseYmd(args.from, "from") : undefined,
+          to: args.to ? parseYmd(args.to, "to") : undefined,
+          limit: args.limit,
+        });
+        if (args.id && rows.length === 0) throw new Error(`No journal entry with id ${args.id}.`);
+        const includeText = args.include_text || !!args.id;
+        return ok({ entries: rows.map((r) => journalEntryView(r, includeText, baseUrl)) });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "log_journal_entry",
+    {
+      title: "Log a journal entry reviewed in chat",
+      description:
+        "Save a journal entry I wrote (pasted or photographed) and the review we did of it in this chat, so it lands in the Hub's journal with the entries I write there. Call it once per entry, after the review is finished: hints given, my one self-correction round done (or skipped), the fixes and the natural version revealed. Never before the reveal and never twice for the same entry (check get_journal_entries if unsure). original_text is what I wrote, mistakes included, exactly as written (for a photo, the transcription I confirmed); every correction's quote must be copied from it character for character, at its occurrence, or that correction is dropped and counted, exactly as in the Hub. At most three unnatural notes are kept per entry (errors and kanji-recall are never capped); extra ones are left out and counted in overCap. outcome on each correction: self-fixed when I fixed it myself in the self-correction round, revealed (default) when you gave me the fix, dismissed when the correction turned out to be wrong. Tags are library items in canonical form, as on log_attempts: the item that was needed and, when different, the one I produced. With close (default true) the entry is closed and its evidence written: one exposure row per linked tag (never accuracy). Pass close: false only when I want to look at it in the Hub before closing. Words I did not know go through queue_vocab afterwards, with entry_id set to the returned id. Result: {id, status, corrections (stored), dropped, overCap, evidence (rows written), unresolvedTags [{kind, text}], url (the entry in the Hub)}.",
+      inputSchema: {
+        entry_date: z.string().optional().describe("YYYY-MM-DD the entry was written; default today (Pacific)"),
+        medium: z.enum(JOURNAL_MEDIA).default("typed").describe("typed, or handwritten for a photographed page"),
+        prompt: z.string().optional().describe("The prompt I wrote to, if any"),
+        intent: z.string().optional().describe("My one line of English saying what I meant, if I gave one"),
+        original_text: z.string().min(1).describe("What I wrote, exactly, mistakes included; [english] segments kept as written"),
+        revised_text: z.string().optional().describe("My self-correction, if I did one"),
+        corrections: z.array(journalCorrectionSchema).default([]),
+        natural_text: z.string().min(1).describe("The natural version: my content and voice, near N4 where possible"),
+        natural_reading: z.string().describe("All-kana reading of natural_text (the Hub shows furigana from it)"),
+        gloss: z.string().describe("English gloss of natural_text"),
+        natural_notes: z.string().optional().describe("What the natural version had to use above N4, if anything"),
+        used_well: z.array(journalUsedWellSchema).default([]).describe("One to three things I got right at or above my level"),
+        minutes: z.number().int().min(0).max(24 * 60).optional().describe("How long the writing took, if I said"),
+        close: z.boolean().default(true).describe("Close the entry and write its evidence; default true"),
+      },
+    },
+    async (args) => {
+      try {
+        const now = new Date();
+        const today = entryDateFor(now);
+        const entryDate = args.entry_date ? parseYmd(args.entry_date, "entry_date") : today;
+        if (entryDate > today) throw new Error(`entry_date ${entryDate} is in the future (today is ${today}).`);
+        const text = args.original_text.replace(/\r\n?/g, "\n").trim();
+        if (!text) throw new Error("original_text is empty.");
+        if (text.length > MAX_ENTRY_CHARS) throw new Error(`original_text is ${text.length} characters; the journal takes at most ${MAX_ENTRY_CHARS}.`);
+        const intent = args.intent?.trim() || null;
+        if (intent && intent.length > MAX_INTENT_CHARS) throw new Error(`intent is longer than ${MAX_INTENT_CHARS} characters.`);
+
+        const prepared = prepareCorrections(
+          text,
+          args.corrections.map(
+            (c): ReviewCorrection & { outcome: CorrectionOutcome } => ({
+              quote: c.quote,
+              occurrence: c.occurrence ?? 0,
+              fix: c.fix.trim(),
+              fixReading: c.fix_reading?.trim() ?? "",
+              severity: c.severity,
+              category: normalizeCategory(c.category, c.quote),
+              hint: c.hint.trim(),
+              explanation: c.explanation.trim(),
+              tags: c.tags,
+              outcome: c.outcome ?? "revealed",
+            }),
+          ),
+        );
+        const usedWell = args.used_well.slice(0, MAX_USED_WELL);
+        // One resolveTags call for every correction and used-well tag, re-sliced in order (as runReview does).
+        const resolved = await resolveTags([...prepared.corrections.flatMap((c) => c.tags), ...usedWell.flatMap((u) => u.tags)]);
+        let cursor = 0;
+        const take = (n: number) => resolved.slice(cursor, (cursor += n));
+        const corrections = prepared.corrections.map((c) => ({ ...c, tags: take(c.tags.length) }));
+        const usedWellRows = usedWell.map((u) => ({ quote: u.quote.trim(), note: u.note.trim(), tags: take(u.tags.length) }));
+
+        // The same moment-of-day rule as the app: today's entry is now; an earlier day is noon Pacific of that day.
+        const takenAt = entryDate === today ? now : new Date(`${entryDate}T20:00:00.000Z`);
+        const id = await createReviewedEntry({
+          entryDate,
+          takenAt,
+          medium: args.medium,
+          prompt: args.prompt?.trim() || null,
+          intent,
+          originalText: text,
+          revisedText: args.revised_text?.replace(/\r\n?/g, "\n").trim() || null,
+          minutes: args.minutes ?? null,
+          surface: "claude-ai",
+          review: {
+            corrections,
+            dropped: prepared.dropped,
+            naturalText: args.natural_text.trim(),
+            naturalReading: args.natural_reading.trim(),
+            gloss: args.gloss.trim(),
+            naturalNotes: args.natural_notes?.trim() ?? "",
+            usedWell: usedWellRows,
+            model: "claude-ai",
+            promptVersion: "claude-ai",
+          },
+        });
+        const closed = args.close ? await closeEntry(id, now) : { closed: false, evidence: 0 };
+
+        const unresolved = new Map<string, { kind: string; text: string }>();
+        for (const t of resolved) if (!t.itemId) unresolved.set(`${t.kind}:${t.text}`, { kind: t.kind, text: t.text });
+        return ok({
+          id,
+          status: closed.closed ? "closed" : "revealed",
+          corrections: corrections.length,
+          dropped: prepared.dropped,
+          overCap: prepared.overCap,
+          evidence: closed.evidence,
+          unresolvedTags: [...unresolved.values()],
+          url: journalUrl(baseUrl, id),
+        });
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_journal_report",
+    {
+      title: "Journal report",
+      description:
+        "What my writing gets wrong and right, over the reviewed journal entries dated in the window (the same numbers as the Hub's /journal/report page). Use it when I ask how my writing is going, or before suggesting what to write about or practise next. Dismissed corrections are left out of everything. Result: {windowDays, from, to, totals {entries, closed, characters (whitespace left out), corrections, errors, unnatural, selfFixed, revealed, open, dismissed, selfFixRate (selfFixed / (selfFixed + revealed), null when none are settled), errorsPer100 (corrections per 100 characters)}, missesByCategory [{category, n, errors, selfFixed}], missesByItem and usedWellByItem [{itemId, kind, text (library headword, or the tag text when itemId is null), reading, n, entries}], errorRate [{id, entryDate, characters, corrections, per100}] oldest first, entriesPerWeek [{weekStart (a Monday), entries}]}. Journal evidence is exposure only, so it never shows up in get_weakness_report; this is the report for writing. If totals.entries is zero, widen window_days rather than concluding there is no writing.",
+      inputSchema: {
+        window_days: z.number().int().min(1).max(3650).default(DEFAULT_REPORT_WINDOW_DAYS).describe("Days back from today, inclusive; default 90"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => {
+      try {
+        return ok(await getJournalReport({ windowDays: args.window_days }));
+      } catch (e) {
+        return fail(e);
+      }
+    },
+  );
+
   // ---- Vocab queue (lib/vocab-queue.ts): words the learner did not know, for Anki later.
   server.registerTool(
     "queue_vocab",
     {
       title: "Queue unknown vocab",
       description:
-        "Put words I did not know (or had to look up) on the vocab queue, for words met outside a graded set: reading, a lesson explanation, listening, a chat exchange. For words that stalled on a question being logged now, use the attempt's vocab_gaps in log_attempts instead. For a word noticed after its set was logged, pass session_id and number (plus part for one blank of a multi-blank question, and position only if that still repeats): the word is tied to that question exactly as an attempt's vocab_gap would be (the session's date and label, the question's note or stem as default context). For words from several questions of one session, give each word its own number (and part): it overrides the call-level number, and the call-level part and position apply only to words without a number of their own. Every question is checked before anything is written. text is the kanji / dictionary form (it links the row to a library item); as_met is the form as printed when it differs, e.g. おおぜい for 大勢: always fill it when the page printed kana. One row per word; a repeat bumps its count and keeps the new context. Result: {queued, bumped, words:[{id,text,status,seenCount,itemId,asMet,created}]}; queued counts new rows, bumped existing rows that gained a sighting (created false, seenCount the new count); asMet is the row's most recent as-met form. With session_id the result also carries attempt: {sessionId, questionId, number, part, position} when every word went to one question, or attempts: [{sessionId, questionId, number, part, position, words: [text]}] when they went to several. The queue is reviewed by hand in the Hub (/queue) and exported to Anki; never mark anything carded or known from here unless I say so.",
+        "Put words I did not know (or had to look up) on the vocab queue, for words met outside a graded set: reading, a lesson explanation, listening, a chat exchange. For words that stalled on a question being logged now, use the attempt's vocab_gaps in log_attempts instead. For words from a journal entry, pass entry_id (the id log_journal_entry returned). For a word noticed after its set was logged, pass session_id and number (plus part for one blank of a multi-blank question, and position only if that still repeats): the word is tied to that question exactly as an attempt's vocab_gap would be (the session's date and label, the question's note or stem as default context). For words from several questions of one session, give each word its own number (and part): it overrides the call-level number, and the call-level part and position apply only to words without a number of their own. Every question is checked before anything is written. text is the kanji / dictionary form (it links the row to a library item); as_met is the form as printed when it differs, e.g. おおぜい for 大勢: always fill it when the page printed kana. One row per word; a repeat bumps its count and keeps the new context. Result: {queued, bumped, words:[{id,text,status,seenCount,itemId,asMet,created}]}; queued counts new rows, bumped existing rows that gained a sighting (created false, seenCount the new count); asMet is the row's most recent as-met form. With session_id the result also carries attempt: {sessionId, questionId, number, part, position} when every word went to one question, or attempts: [{sessionId, questionId, number, part, position, words: [text]}] when they went to several. The queue is reviewed by hand in the Hub (/queue) and exported to Anki; never mark anything carded or known from here unless I say so.",
       inputSchema: {
         words: z.array(queueWordSchema).min(1),
         taken_at: z.string().optional().describe("ISO date the words came up; default now, or the session's date when session_id is given"),
@@ -898,10 +1192,16 @@ function buildServer(): McpServer {
           .positive()
           .optional()
           .describe("1-based order in the session, only when number (+ part) still matches several attempts"),
+        entry_id: z
+          .string()
+          .uuid()
+          .optional()
+          .describe("Journal entry the words came from (the id log_journal_entry returned); kept on each sighting. Not with session_id"),
       },
     },
     async (args) => {
       try {
+        if (args.entry_id && args.session_id) throw new Error("Pass entry_id or session_id, not both: a word comes from a journal entry or from a logged question.");
         const at = args.taken_at ? new Date(args.taken_at) : new Date();
         if (Number.isNaN(at.getTime())) throw new Error(`Invalid taken_at: ${args.taken_at}`);
         const plan = planQueueTargets(args.words, {
@@ -920,7 +1220,9 @@ function buildServer(): McpServer {
             }),
           );
         }
-        return ok(await queueVocab(toVocabGaps(plan.words) ?? [], { at, surface: "claude-ai", label: args.label ?? null }));
+        return ok(
+          await queueVocab(toVocabGaps(plan.words) ?? [], { at, surface: "claude-ai", label: args.label ?? null, entryId: args.entry_id ?? null }),
+        );
       } catch (e) {
         return fail(e);
       }
@@ -1109,9 +1411,9 @@ function buildServer(): McpServer {
     {
       title: "Recall from the memory graph",
       description:
-        "Search the Hindsight memory bank built from this ledger's insights and sessions. Each hit is an extracted fact " +
+        "Search the Hindsight memory bank built from this ledger's insights, sessions and closed journal entries. Each hit is an extracted fact " +
         "(type world), a consolidated cross-session pattern (observation) or an experience, with the date it is about and a " +
-        "documentId (insight:<id> / session:<id>) pointing back at the ledger row. Use it next to get_insights when the question " +
+        "documentId (insight:<id> / session:<id> / journal:<id>) pointing back at the ledger row. Use it next to get_insights when the question " +
         "is about patterns over time (\"what keeps going wrong with comparisons?\") rather than a single item. " +
         "Result: {status:'ok', hits:[{text,type,when,documentId,entities}], count} or {status:'offline'|'unconfigured'|'rejected', ...}; " +
         "on anything but ok, say the memory graph is unavailable and continue with the ledger tools. The bank lags the ledger " +
@@ -1153,7 +1455,7 @@ async function handle(req: Request): Promise<Response> {
       status: 401,
     });
   }
-  const server = buildServer();
+  const server = buildServer(new URL(req.url).origin);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,

@@ -168,10 +168,10 @@ export function categoryLabel(category: string): string {
  * model's order, then numbered by position in the text. `kanji-recall` corrections (a word
  * he circled on paper) are never capped: he asked for each one.
  */
-export function prepareCorrections(
+export function prepareCorrections<T extends ReviewCorrection>(
   text: string,
-  corrections: ReviewCorrection[],
-): { corrections: Anchored<ReviewCorrection>[]; dropped: number; overCap: number } {
+  corrections: T[],
+): { corrections: Anchored<T>[]; dropped: number; overCap: number } {
   const { anchored, dropped } = anchorCorrections(text, corrections.map((c, i) => ({ ...c, i })));
   const byModelOrder = [...anchored].sort((a, b) => a.i - b.i);
   const keep = new Set<number>();
@@ -190,7 +190,8 @@ export function prepareCorrections(
   const kept = anchored.filter((c) => keep.has(c.i)).map((c, position) => {
     const { i: _i, ...rest } = c;
     void _i;
-    return { ...rest, position };
+    // Omit<T & {i}, "i"> is T again, which TypeScript cannot see through for a generic T.
+    return { ...rest, position } as unknown as Anchored<T>;
   });
   return { corrections: kept, dropped, overCap };
 }

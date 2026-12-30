@@ -1,4 +1,4 @@
-import { countCorrections, isOnFeed, selfFixRate, weekStart } from "./journal-core.ts";
+import { countCorrections, entryDateFor, isOnFeed, selfFixRate, weekStart } from "./journal-core.ts";
 import type { CorrectionOutcome, ItemKind, JournalSeverity, JournalStatus, QuestionTag } from "./types.ts";
 
 /**
@@ -282,4 +282,73 @@ export function buildJournalReport(input: ReportInput): JournalReport {
     errorRate,
     entriesPerWeek: entriesPerWeek(entries, from, to),
   };
+}
+
+// ---- Hindsight document ------------------------------------------------------------------------
+
+export interface DigestEntry {
+  entryDate: string;
+  medium: "typed" | "handwritten";
+  surface: string;
+  closedAt: Date | null;
+  usedWell: { tags: QuestionTag[] }[] | null;
+}
+
+export interface DigestCorrection {
+  position: number;
+  outcome: CorrectionOutcome;
+  severity: JournalSeverity;
+  category: string;
+  explanation: string;
+  tags: QuestionTag[] | null;
+}
+
+/** Longest summary paragraph kept in a journal document. */
+export const DIGEST_SUMMARY_MAX = 1200;
+
+const itemLabel = (r: ItemCount) => `${r.text} (${r.kind}${r.itemId ? "" : ", unlinked"})${r.n > 1 ? ` x${r.n}` : ""}`;
+
+/**
+ * The memory document for one closed entry (scripts/hindsight-mirror.mts, `journal:<id>`):
+ * date, medium, counts, the categories and items missed, the items used well, and one
+ * paragraph built from the corrections' explanations. No model call and none of his text:
+ * the document says what went wrong, not what he wrote. Dismissed corrections are left out.
+ */
+export function journalDigest(entry: DigestEntry, corrections: DigestCorrection[], items: ReportItem[]): string {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const live = corrections.filter((c) => c.outcome !== "dismissed").sort((a, b) => a.position - b.position);
+  const counts = countCorrections(corrections);
+  const where = entry.surface === "claude-ai" ? "reviewed in a claude.ai chat" : "reviewed in the Hub";
+  const lines = [
+    `Journal entry written ${entry.entryDate} (${entry.medium}, ${where})` +
+      (entry.closedAt ? `, closed ${entryDateFor(entry.closedAt)}` : "") +
+      ". Free written production: evidence is exposure only, never accuracy.",
+  ];
+  if (counts.total === 0) {
+    lines.push("No corrections" + (counts.dismissed ? ` (${counts.dismissed} dismissed as wrong)` : "") + ".");
+  } else {
+    lines.push(
+      `Corrections: ${counts.total} (${counts.errors} errors, ${counts.unnatural} unnatural); ` +
+        `${counts.selfFixed} self-fixed, ${counts.revealed} revealed` +
+        (counts.dismissed ? `; ${counts.dismissed} dismissed as wrong` : "") +
+        ".",
+    );
+    const cats = new Map<string, number>();
+    for (const c of live) cats.set(c.category, (cats.get(c.category) ?? 0) + 1);
+    lines.push(`Missed by category: ${[...cats].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${k} ${n}`).join(", ")}.`);
+    const missed = itemTally(byId);
+    for (const c of live) missed.add(c.tags, "e");
+    const missedItems = missed.top(Number.MAX_SAFE_INTEGER);
+    if (missedItems.length) lines.push(`Items missed: ${missedItems.map(itemLabel).join("; ")}.`);
+  }
+  const used = itemTally(byId);
+  for (const u of entry.usedWell ?? []) used.add(u.tags, "e");
+  const usedItems = used.top(Number.MAX_SAFE_INTEGER);
+  if (usedItems.length) lines.push(`Used well: ${usedItems.map(itemLabel).join("; ")}.`);
+  const explained = live.filter((c) => c.explanation.trim()).map((c) => `${c.category}: ${c.explanation.trim().replace(/\s+/g, " ")}`);
+  if (explained.length) {
+    const paragraph = explained.map((x) => (/[.!?。]$/.test(x) ? x : `${x}.`)).join(" ");
+    lines.push(`Summary: ${paragraph.length > DIGEST_SUMMARY_MAX ? `${paragraph.slice(0, DIGEST_SUMMARY_MAX - 1).trimEnd()}…` : paragraph}`);
+  }
+  return lines.join("\n");
 }

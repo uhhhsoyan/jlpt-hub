@@ -1,4 +1,5 @@
-// Mirror the study ledger (Postgres, ground truth) into a local Hindsight memory bank.
+// Mirror the study ledger (Postgres, ground truth) into a local Hindsight memory bank:
+// insights, confirmed sessions and closed journal entries (`journal:<id>`, lib/journal-report-core.ts).
 // Read-only against Neon; writes only to Hindsight. Idempotent via .hindsight/mirror-state.json.
 //
 // Usage: npm run hindsight:mirror              # retain rows not yet mirrored
@@ -9,11 +10,12 @@
 // HINDSIGHT_API_KEY (bearer token when the container runs with auth; see scripts/hindsight.sh).
 // See docs/plans/07-hindsight.md.
 import { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { HindsightClient } from "@vectorize-io/hindsight-client";
 import { getDb } from "../lib/db";
-import { insights, items, practiceSessions, practiceQuestions } from "../lib/db/schema";
-import type { ItemRow, PracticeQuestionRow, PracticeSessionRow } from "../lib/db/schema";
+import { insights, items, journalCorrections, journalEntries, practiceSessions, practiceQuestions } from "../lib/db/schema";
+import type { ItemRow, JournalCorrectionRow, PracticeQuestionRow, PracticeSessionRow } from "../lib/db/schema";
+import { journalDigest } from "../lib/journal-report-core";
 import type { QuestionTag } from "../lib/types";
 import { attemptName, compareAttempts, readPart } from "../lib/attempt-meta";
 
@@ -35,7 +37,8 @@ const BACKGROUND = [
   "These memories are about one adult learner preparing for the JLPT N4 exam on 2026-12-06.",
   "Study materials: 新完全マスター (SKM) N4 文法, Genki I/II, 新にほんご500問 N4-N5, WaniKani, Bunpro.",
   "Memories are: study insights (rules the learner worked out or was corrected on), graded practice",
-  "sessions where each miss carries a root cause, and open-book lesson exposures.",
+  "sessions where each miss carries a root cause, open-book lesson exposures, and closed journal entries",
+  "(free written Japanese with corrections by category and item; exposure only, never accuracy).",
   "Closed-book 'practice' sessions measure ability; open-book 'lesson' sessions are exposure only.",
   "Grammar points (ほど, より, までに, のほう, つもり, はず ...), particles, vocabulary, kanji and",
   "root causes (distractor-bias, context-cue-missed, kanji-lookalike, ...) are the important entities.",
@@ -55,14 +58,18 @@ interface MirrorState {
   bank: string;
   insights: string[];
   sessions: string[];
+  /** Closed journal entries mirrored. Missing in state files written before journals were mirrored. */
+  journal: string[];
 }
+
+const emptyState = (): MirrorState => ({ bank: BANK, insights: [], sessions: [], journal: [] });
 
 function loadState(): MirrorState {
   if (existsSync(STATE_FILE)) {
-    const s = JSON.parse(readFileSync(STATE_FILE, "utf8")) as MirrorState;
-    if (s.bank === BANK) return s;
+    const s = JSON.parse(readFileSync(STATE_FILE, "utf8")) as Partial<MirrorState>;
+    if (s.bank === BANK) return { ...emptyState(), ...s, journal: s.journal ?? [] };
   }
-  return { bank: BANK, insights: [], sessions: [] };
+  return emptyState();
 }
 
 function saveState(state: MirrorState) {
@@ -174,7 +181,7 @@ if (reset && !dryRun) {
     console.log(`bank ${BANK}: nothing to delete (${(e as Error).message.slice(0, 80)})`);
   }
   if (existsSync(STATE_FILE)) unlinkSync(STATE_FILE);
-  state = { bank: BANK, insights: [], sessions: [] };
+  state = emptyState();
 }
 
 if (!dryRun) {
@@ -194,9 +201,20 @@ const allQuestions = allSessions.length
       .where(inArray(practiceQuestions.sessionId, allSessions.map((s) => s.id)))
   : [];
 
+// Closed journal entries only: an entry is mirrored once, when its evidence is final.
+const allJournal = await db.select().from(journalEntries).where(eq(journalEntries.status, "closed")).orderBy(journalEntries.takenAt);
+const allJournalCorrections = allJournal.length
+  ? await db
+      .select()
+      .from(journalCorrections)
+      .where(inArray(journalCorrections.entryId, allJournal.map((e) => e.id)))
+  : [];
+
 const itemIds = new Set<string>();
 for (const i of allInsights) i.itemIds.forEach((id) => itemIds.add(id));
 for (const q of allQuestions) q.tags.forEach((t) => t.itemId && itemIds.add(t.itemId));
+for (const c of allJournalCorrections) c.tags.forEach((t) => t.itemId && itemIds.add(t.itemId));
+for (const e of allJournal) e.usedWell.forEach((u) => u.tags.forEach((t) => t.itemId && itemIds.add(t.itemId)));
 const itemRows = itemIds.size ? await db.select().from(items).where(inArray(items.id, [...itemIds])) : [];
 const byId = new Map(itemRows.map((i) => [i.id, i]));
 
@@ -207,12 +225,22 @@ for (const q of allQuestions) {
   questionsBySession.set(q.sessionId, list);
 }
 
-const done = { insights: 0, sessions: 0, skipped: 0, failed: 0 };
+const correctionsByEntry = new Map<string, JournalCorrectionRow[]>();
+for (const c of allJournalCorrections) {
+  const list = correctionsByEntry.get(c.entryId) ?? [];
+  list.push(c);
+  correctionsByEntry.set(c.entryId, list);
+}
+
+const done = { insights: 0, sessions: 0, journal: 0, skipped: 0, failed: 0 };
 const mirroredInsights = new Set(state.insights);
 const mirroredSessions = new Set(state.sessions);
+const mirroredJournal = new Set(state.journal);
+
+const RETAIN_CONTEXT = { insight: "study insight", session: "study session", journal: "journal entry" } as const;
 
 async function retain(
-  kind: "insight" | "session",
+  kind: keyof typeof RETAIN_CONTEXT,
   id: string,
   content: string,
   timestamp: Date,
@@ -225,7 +253,7 @@ async function retain(
   try {
     await client.retain(BANK, content, {
       timestamp,
-      context: kind === "insight" ? "study insight" : "study session",
+      context: RETAIN_CONTEXT[kind],
       metadata,
       documentId: `${kind}:${id}`,
       async: false,
@@ -274,8 +302,24 @@ for (const s of allSessions) {
   } else if (ok) done.sessions++;
 }
 
+for (const e of allJournal) {
+  if (mirroredJournal.has(e.id)) {
+    done.skipped++;
+    continue;
+  }
+  const content = journalDigest(e, correctionsByEntry.get(e.id) ?? [], itemRows);
+  const ok = await retain("journal", e.id, content, e.takenAt, { source: "journal", id: e.id, medium: e.medium });
+  if (ok && !dryRun) {
+    state.journal.push(e.id);
+    saveState(state);
+    done.journal++;
+    console.log(`journal ${e.id} (${e.entryDate})`);
+  } else if (ok) done.journal++;
+}
+
 console.log(
   `${dryRun ? "[dry-run] " : ""}insights mirrored: ${done.insights}, sessions mirrored: ${done.sessions}, ` +
+    `journal entries mirrored: ${done.journal}, ` +
     `skipped (already mirrored): ${done.skipped}, failed: ${done.failed}` +
     (dryRun ? "" : ` — bank ${BANK} at ${BASE_URL}`),
 );
