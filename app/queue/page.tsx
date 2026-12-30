@@ -96,24 +96,29 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
                 );
               })}
             </nav>
-            {filter === "queued" && db.counts.queued > 0 ? (
-              <div className="flex items-center gap-2">
-                <a
-                  href="/queue/export?status=queued"
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-indigo-500"
-                >
-                  Export Anki TSV
-                </a>
-                <form action={markAllQueuedCarded}>
-                  <button
-                    type="submit"
-                    className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-semibold text-neutral-700 transition hover:border-neutral-500 dark:border-neutral-700 dark:text-neutral-200"
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href="/journal/cards" className="px-1 text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+                Output cards
+              </Link>
+              {filter === "queued" && db.counts.queued > 0 ? (
+                <>
+                  <a
+                    href="/queue/export?status=queued"
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-indigo-500"
                   >
-                    Mark all carded
-                  </button>
-                </form>
-              </div>
-            ) : null}
+                    Export Anki TSV
+                  </a>
+                  <form action={markAllQueuedCarded}>
+                    <button
+                      type="submit"
+                      className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-semibold text-neutral-700 transition hover:border-neutral-500 dark:border-neutral-700 dark:text-neutral-200"
+                    >
+                      Mark all carded
+                    </button>
+                  </form>
+                </>
+              ) : null}
+            </div>
           </div>
 
           {db.rows.length === 0 ? (

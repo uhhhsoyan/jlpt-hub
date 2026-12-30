@@ -3,6 +3,7 @@ import Link from "next/link";
 import { requireSession } from "@/lib/auth";
 import { listJournal, type JournalListEntry } from "@/lib/journal";
 import { groupByMonth, type JournalStats } from "@/lib/journal-core";
+import { countOutputCards } from "@/lib/output-cards";
 import { dayParts } from "@/lib/study-feed";
 import { errChain, firstLine } from "@/app/workshop/db-error";
 import { JournalStatusBadge, PRIMARY_BUTTON } from "./ui";
@@ -39,9 +40,18 @@ function countsLine(e: JournalListEntry): string {
   return parts.join(" · ");
 }
 
+/** Queued output cards for the header link; null (link hidden) when the table is missing or unreadable. */
+async function queuedCards(): Promise<number | null> {
+  try {
+    return (await countOutputCards()).queued;
+  } catch {
+    return null;
+  }
+}
+
 export default async function JournalPage() {
   await requireSession("/journal");
-  const db = await load();
+  const [db, cardsQueued] = await Promise.all([load(), queuedCards()]);
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-8 font-sans">
@@ -52,6 +62,11 @@ export default async function JournalPage() {
             <p className="text-sm text-neutral-500 dark:text-neutral-400">
               Write a few lines, find your own mistakes from hints, then see the fixes. <span className="text-neutral-400">日記。</span>
             </p>
+            {cardsQueued !== null && (
+              <Link href="/journal/cards" className="self-start text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">
+                Cards ({cardsQueued} queued)
+              </Link>
+            )}
           </div>
           <Link href="/journal/new" className={`${PRIMARY_BUTTON} shrink-0`}>
             New entry

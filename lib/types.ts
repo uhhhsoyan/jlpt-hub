@@ -448,3 +448,23 @@ export interface RecheckResult {
   verdicts: { position: number; verdict: RecheckVerdict }[];
   newErrors: RevisionNote[];
 }
+
+// ---- Output cards (docs/plans/10-journal.md, phase 3) ------------------------------------------
+
+/**
+ * Output cards: production cards (English prompt → the Japanese he should say), queued from
+ * the Hub and exported to Anki at /journal/cards, the same life cycle as the vocab queue.
+ * `origin` says which feeder made the card; only `journal` exists so far.
+ */
+export const OUTPUT_CARD_ORIGINS = ["journal", "workshop", "real-world", "manual"] as const;
+export type OutputCardOrigin = (typeof OUTPUT_CARD_ORIGINS)[number];
+export const OUTPUT_CARD_STATUSES = ["queued", "carded", "skipped"] as const;
+export type OutputCardStatus = (typeof OUTPUT_CARD_STATUSES)[number];
+export const OUTPUT_CARD_STATUS_LABEL: Record<OutputCardStatus, string> = {
+  queued: "Queued",
+  carded: "Carded",
+  skipped: "Skipped",
+};
+export function isOutputCardStatus(v: string): v is OutputCardStatus {
+  return (OUTPUT_CARD_STATUSES as readonly string[]).includes(v);
+}
