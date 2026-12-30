@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
@@ -25,6 +26,7 @@ import { deleteStoredFiles } from "@/lib/storage";
 import type {
   CorrectionOutcome,
   JournalMedium,
+  PracticeSurface,
   JournalStatus,
   JournalUsedWell,
   QuestionTag,
@@ -234,10 +236,56 @@ export async function listJournalFeedRows(from: string, to: string): Promise<Jou
   return rows.filter((r) => isOnFeed(r.status));
 }
 
+export interface JournalEntryQuery {
+  id?: string;
+  /** YYYY-MM-DD, inclusive, on entry_date. */
+  from?: string;
+  to?: string;
+  limit: number;
+}
+
+/**
+ * Entries with their corrections, newest first (entry_date, then created_at): the
+ * connector's get_journal_entries. With `id`, that entry alone (or none).
+ */
+export async function listEntriesWithCorrections(q: JournalEntryQuery): Promise<JournalEntryWithCorrections[]> {
+  if (q.id) {
+    const found = await getEntry(q.id);
+    return found ? [found] : [];
+  }
+  const db = getDb();
+  const where = and(
+    q.from ? gte(journalEntries.entryDate, q.from) : undefined,
+    q.to ? lte(journalEntries.entryDate, q.to) : undefined,
+  );
+  const entries = await db
+    .select()
+    .from(journalEntries)
+    .where(where)
+    .orderBy(desc(journalEntries.entryDate), desc(journalEntries.createdAt))
+    .limit(q.limit);
+  if (entries.length === 0) return [];
+  const corrections = await db
+    .select()
+    .from(journalCorrections)
+    .where(inArray(journalCorrections.entryId, entries.map((e) => e.id)))
+    .orderBy(asc(journalCorrections.position));
+  const byEntry = new Map<string, JournalCorrectionRow[]>();
+  for (const c of corrections) {
+    const list = byEntry.get(c.entryId);
+    if (list) list.push(c);
+    else byEntry.set(c.entryId, [c]);
+  }
+  return entries.map((entry) => ({ entry, corrections: byEntry.get(entry.id) ?? [] }));
+}
+
 // ---- Review and recheck --------------------------------------------------------------------------
 
+/** A correction ready to store: anchored, tags resolved; `outcome` defaults to `open` (the app's hints view). */
+export type StoredCorrection = Anchored<ReviewCorrection> & { tags: QuestionTag[]; outcome?: CorrectionOutcome };
+
 export interface StoredReview {
-  corrections: (Anchored<ReviewCorrection> & { tags: QuestionTag[] })[];
+  corrections: StoredCorrection[];
   dropped: number;
   naturalText: string;
   naturalReading: string;
@@ -278,26 +326,78 @@ export async function storeReview(id: string, originalText: string, review: Stor
     await db.batch([clear, update]);
     return;
   }
-  const insert = db.insert(journalCorrections).values(
-    review.corrections.map((c) => ({
-      entryId: id,
-      position: c.position,
-      quote: c.quote,
-      occurrence: c.occurrence,
-      start: c.start,
-      end: c.end,
-      fix: c.fix,
-      fixReading: c.fixReading || null,
-      severity: c.severity,
-      category: c.category,
-      hint: c.hint,
-      explanation: c.explanation,
-      tags: c.tags,
-      source: "ai" as const,
-      outcome: "open" as const,
-    })),
-  );
+  const insert = db.insert(journalCorrections).values(correctionValues(id, review.corrections));
   await db.batch([clear, insert, update]);
+}
+
+/** journal_corrections rows for an entry, shared by storeReview and createReviewedEntry. */
+function correctionValues(entryId: string, corrections: StoredCorrection[]) {
+  return corrections.map((c) => ({
+    entryId,
+    position: c.position,
+    quote: c.quote,
+    occurrence: c.occurrence,
+    start: c.start,
+    end: c.end,
+    fix: c.fix,
+    fixReading: c.fixReading || null,
+    severity: c.severity,
+    category: c.category,
+    hint: c.hint,
+    explanation: c.explanation,
+    tags: c.tags,
+    source: "ai" as const,
+    outcome: c.outcome ?? ("open" as const),
+  }));
+}
+
+export interface ReviewedEntryInput {
+  entryDate: string;
+  takenAt: Date;
+  medium: JournalMedium;
+  prompt: string | null;
+  intent: string | null;
+  originalText: string;
+  revisedText: string | null;
+  minutes: number | null;
+  surface: PracticeSurface;
+  review: StoredReview;
+}
+
+/**
+ * A whole reviewed entry in one transaction, already `revealed`: the connector's
+ * log_journal_entry, for a review done in a claude.ai chat. Corrections go through the same
+ * anchoring (prepareCorrections) and row shape as the app's review; closing and evidence are
+ * closeEntry's job. Returns the new id.
+ */
+export async function createReviewedEntry(input: ReviewedEntryInput): Promise<string> {
+  const id = randomUUID();
+  const db = getDb();
+  const { review } = input;
+  const entry = db.insert(journalEntries).values({
+    id,
+    entryDate: input.entryDate,
+    medium: input.medium,
+    status: "revealed",
+    prompt: input.prompt,
+    intent: input.intent,
+    originalText: input.originalText,
+    revisedText: input.revisedText,
+    naturalText: review.naturalText,
+    naturalReading: review.naturalReading || null,
+    gloss: review.gloss || null,
+    naturalNotes: review.naturalNotes || null,
+    usedWell: review.usedWell,
+    droppedCorrections: review.dropped,
+    minutes: input.minutes,
+    surface: input.surface,
+    model: review.model,
+    promptVersion: review.promptVersion,
+    takenAt: input.takenAt,
+  });
+  if (review.corrections.length === 0) await db.batch([entry]);
+  else await db.batch([entry, db.insert(journalCorrections).values(correctionValues(id, review.corrections))]);
+  return id;
 }
 
 /**
