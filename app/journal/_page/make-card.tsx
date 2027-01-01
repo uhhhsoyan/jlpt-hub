@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { draftJournalCard, saveJournalCard, type CardDraft } from "../cards/actions";
 import { CardFieldsEditor } from "../cards/card-fields";
+import { saveSelectionCard } from "../actions";
 import { PAPER_LABEL, PAPER_LINK, PAPER_PRIMARY, PAPER_QUIET, PaperError } from "../ui";
 
 interface MakeCardProps {
@@ -89,21 +90,63 @@ export function MakeCard({ entryId, correctionId, natural, saved: initialSaved, 
     );
   }
 
-  return <CardForm key={state.draft.japanese} state={state} pending={pending} onSave={onSave} onCancel={() => setState({ kind: "idle" })} />;
+  return (
+    <CardForm
+      key={state.draft.japanese}
+      initial={state.draft}
+      error={state.error}
+      note={state.note}
+      pending={pending}
+      onSave={onSave}
+      onCancel={() => setState({ kind: "idle" })}
+    />
+  );
+}
+
+/**
+ * カード from a selection (phase B): the same form, opened straight away with the sentence he
+ * selected in as the Japanese and the rest for him to fill in. Saved by saveSelectionCard,
+ * which allows it while other notes are still hints.
+ */
+export function SelectionCard({ entryId, sentence, onDone }: { entryId: string; sentence: string; onDone: (saved: boolean) => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  function onSave(draft: CardDraft) {
+    setError(null);
+    startTransition(async () => {
+      const r = await saveSelectionCard(entryId, draft);
+      if (r.ok) onDone(true);
+      else setError(r.error);
+    });
+  }
+  return (
+    <CardForm
+      initial={{ japanese: sentence, reading: "", promptEn: "", hint: "" }}
+      error={error}
+      note="From your selection: add the reading and an English prompt."
+      pending={pending}
+      onSave={onSave}
+      onCancel={() => onDone(false)}
+    />
+  );
 }
 
 function CardForm({
-  state,
+  initial,
+  error,
+  note,
   pending,
   onSave,
   onCancel,
 }: {
-  state: Extract<State, { kind: "form" }>;
+  initial: CardDraft;
+  error: string | null;
+  note: string | null;
   pending: boolean;
   onSave: (draft: CardDraft) => void;
   onCancel: () => void;
 }) {
-  const [draft, setDraft] = useState<CardDraft>(state.draft);
+  const [draft, setDraft] = useState<CardDraft>(initial);
   const set = (key: keyof CardDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft((d) => ({ ...d, [key]: e.target.value }));
 
   return (
@@ -115,12 +158,12 @@ function CardForm({
       className="flex w-full basis-full flex-col gap-3 rounded-xl border border-ink/15 bg-paper-3 p-3"
     >
       <p className={PAPER_LABEL}>New output card</p>
-      {state.error && (
+      {error && (
         <PaperError>
-          <p>{state.error}</p>
+          <p>{error}</p>
         </PaperError>
       )}
-      {state.note && <p className="text-xs text-ink-soft">{state.note}</p>}
+      {note && <p className="text-xs text-ink-soft">{note}</p>}
       <CardFieldsEditor draft={draft} set={set} />
       <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={pending} className={PAPER_PRIMARY}>

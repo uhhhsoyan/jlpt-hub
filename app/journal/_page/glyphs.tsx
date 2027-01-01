@@ -86,6 +86,13 @@ export const HanamaruGlyph = (p: GlyphProps) => (
   </Svg>
 );
 
+/** His own note (a filled indigo dot), question (an indigo speech mark) or either one orphaned (a dashed ring). */
+export function SelfDot({ kind, orphan = false }: { kind: "note" | "question"; orphan?: boolean }) {
+  if (orphan) return <span aria-hidden="true" className="inline-block size-2.5 shrink-0 rounded-full border-[1.5px] border-dashed border-ai-ink" />;
+  if (kind === "question") return <ChatGlyph size={13} className="shrink-0 text-ai-ink" />;
+  return <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full bg-ai-ink" />;
+}
+
 /** A correction's margin glyph: solid for an error, a ring for unnatural, faded once settled. */
 export function MarkDot({ kind, settled = false }: { kind: "error" | "unnatural" | "praise" | "dismissed"; settled?: boolean }) {
   if (kind === "praise") return <HanamaruGlyph size={14} className={`shrink-0 text-moss ${settled ? "opacity-50" : ""}`} />;

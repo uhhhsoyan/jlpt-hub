@@ -16,6 +16,10 @@ const nextConfig: NextConfig = {
     // The tutor's system prompt starts with the same served instructions (lib/chat-run.ts).
     "/api/chat": ["./docs/claude-ai-project-instructions.md"],
     "/api/chat/approve": ["./docs/claude-ai-project-instructions.md"],
+    // The journal page's "Ask" (lib/journal-feedback.ts answerQuestion) reads it too, from the
+    // server actions that run under /journal and /journal/<id>.
+    "/journal": ["./docs/claude-ai-project-instructions.md"],
+    "/journal/*": ["./docs/claude-ai-project-instructions.md"],
   },
 };
 

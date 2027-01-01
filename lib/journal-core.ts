@@ -698,7 +698,16 @@ function contextAfter(text: string, end: number): string {
 export function anchorWithContext(text: string, quote: string, occurrence: number): ContextAnchor | null {
   const start = findOccurrence(text, quote, occurrence);
   if (start === -1) return null;
-  const end = start + quote.length;
+  return anchorAt(text, start, start + quote.length);
+}
+
+/**
+ * The same anchor from offsets (a selection on the page): null unless 0 ≤ start < end ≤ length.
+ * A selection can start inside an overlapping repeat (the second "ああ" of "あああ"), which no
+ * occurrence number reaches, so the page's notes anchor here rather than by occurrence.
+ */
+export function anchorAt(text: string, start: number, end: number): ContextAnchor | null {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > text.length) return null;
   return { start, end, prefix: contextBefore(text, start), suffix: contextAfter(text, end) };
 }
 
@@ -1174,7 +1183,26 @@ export interface MarginPraise {
   tags: { text: string; linked: boolean }[];
 }
 
-export type MarginNote = MarginCorrection | MarginPraise;
+/** His own note or question on a span (phase B); start/end null for an orphan. */
+export interface MarginSelfNote {
+  kind: "note" | "question";
+  id: string;
+  quote: string;
+  start: number | null;
+  end: number | null;
+  /** The note's text, or the question he asked. */
+  body: string;
+  /** The tutor's one-shot answer to a question; null until it comes back (or when the call failed). */
+  answer: string | null;
+  resolved: boolean;
+}
+
+export type MarginNote = MarginCorrection | MarginPraise | MarginSelfNote;
+
+/** His own note or question (the discriminant is itself a union, so `kind ===` checks alone do not narrow). */
+export function isSelfNote(n: MarginNote): n is MarginSelfNote {
+  return n.kind === "note" || n.kind === "question";
+}
 
 const chipsOf = (tags: QuestionTag[] | null | undefined) => (tags ?? []).map((t) => ({ text: t.text, linked: !!t.itemId }));
 
@@ -1238,17 +1266,27 @@ export function toMarginPraise(
   return { kind: "praise", id: n.id, quote: n.quote, start: at?.start ?? null, end: at?.end ?? null, body: n.body, tags: chipsOf(n.tags) };
 }
 
-/** Reading order: by where the span starts (orphans last), corrections before praise on a tie. */
+export function toMarginSelfNote(
+  text: string,
+  n: { id: string; kind: "note" | "question"; quote: string; prefix: string; suffix: string; start: number | null; end: number | null; body: string; answer: string | null; resolvedAt: Date | null },
+): MarginSelfNote {
+  const at = resolveNoteAnchor(text, n);
+  return { kind: n.kind, id: n.id, quote: n.quote, start: at?.start ?? null, end: at?.end ?? null, body: n.body, answer: n.answer, resolved: n.resolvedAt !== null };
+}
+
+/** Reading order: by where the span starts (orphans last); on a tie corrections, then praise, then his own notes. */
 export function orderMarginNotes(notes: MarginNote[]): MarginNote[] {
   const key = (n: MarginNote) => (n.start === null ? Number.MAX_SAFE_INTEGER : n.start);
-  return [...notes].sort((a, b) => key(a) - key(b) || (a.kind === b.kind ? 0 : a.kind === "correction" ? -1 : 1));
+  const kind = { correction: 0, praise: 1, note: 2, question: 2 } as const;
+  return [...notes].sort((a, b) => key(a) - key(b) || kind[a.kind] - kind[b.kind]);
 }
 
 export interface MarkSpan {
   id: string;
   start: number;
   end: number;
-  mark: "error" | "unnatural" | "praise";
+  /** `note` is his own note or question: a soft indigo tint. */
+  mark: "error" | "unnatural" | "praise" | "note";
 }
 
 export interface MarkSegment {
@@ -1257,13 +1295,15 @@ export interface MarkSegment {
   end: number;
   /** Notes covering this stretch, corrections first; empty for plain text. */
   ids: string[];
-  /** The strongest mark among them (error > unnatural > praise), or null for plain text. */
+  /** The strongest mark among them (error > unnatural > praise > note), or null for plain text. */
   mark: MarkSpan["mark"] | null;
+  /** True when one of his own notes covers this stretch too (the tint shows under any underline). */
+  noted: boolean;
 }
 
-/** The text cut at every note boundary (corrections and praise), each piece with its strongest mark. */
+/** The text cut at every note boundary (corrections, praise, his notes), each piece with its strongest mark. */
 export function markSegments(text: string, spans: MarkSpan[]): MarkSegment[] {
-  const rank = { error: 0, unnatural: 1, praise: 2 } as const;
+  const rank = { error: 0, unnatural: 1, praise: 2, note: 3 } as const;
   const sorted = [...spans].sort((a, b) => rank[a.mark] - rank[b.mark]);
   // segmentText only knows two severities; carry the mark through the id order instead.
   const byId = new Map(sorted.map((s) => [s.id, s]));
@@ -1272,7 +1312,14 @@ export function markSegments(text: string, spans: MarkSpan[]): MarkSegment[] {
     sorted.map((s) => ({ id: s.id, start: s.start, end: s.end, severity: s.mark === "error" ? "error" : "unnatural" })),
   ).map((seg) => {
     const ids = [...seg.ids].sort((a, b) => rank[byId.get(a)!.mark] - rank[byId.get(b)!.mark]);
-    return { text: seg.text, start: seg.start, end: seg.end, ids, mark: ids.length === 0 ? null : byId.get(ids[0])!.mark };
+    return {
+      text: seg.text,
+      start: seg.start,
+      end: seg.end,
+      ids,
+      mark: ids.length === 0 ? null : byId.get(ids[0])!.mark,
+      noted: ids.some((id) => byId.get(id)!.mark === "note"),
+    };
   });
 }
 
@@ -1317,4 +1364,106 @@ export function recheckUserMessage(original: string, notes: RecheckNote[], revis
     `<corrections>\n${list}\n</corrections>`,
     ...(revised !== null ? [`<revised>\n${revised}\n</revised>`] : []),
   ].join("\n\n");
+}
+
+// ==== Journal v2 (docs/plans/11-journal-v2.md, phase B): highlight and ask ======================
+
+/** Longest selection the toolbar acts on (characters): a sentence or two, not the entry. */
+export const MAX_SELECTION_CHARS = 400;
+/** Longest selection still offered as a word to queue. */
+export const MAX_WORD_CHARS = 12;
+/** Longest note body and question he can type. */
+export const MAX_NOTE_CHARS = 2000;
+export const MAX_QUESTION_CHARS = 500;
+
+export interface TextSelection {
+  start: number;
+  end: number;
+  quote: string;
+}
+
+/**
+ * A selection on the page as offsets into the text: ordered, clamped, whitespace trimmed off
+ * both ends (line breaks and the ideographic space too). Null when nothing is left or it is
+ * longer than MAX_SELECTION_CHARS.
+ */
+export function cleanSelection(text: string, a: number, b: number): TextSelection | null {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  let start = Math.max(0, Math.min(Math.trunc(Math.min(a, b)), text.length));
+  let end = Math.max(0, Math.min(Math.trunc(Math.max(a, b)), text.length));
+  while (start < end && /\s/.test(text[start])) start++;
+  while (end > start && /\s/.test(text[end - 1])) end--;
+  // Never split a surrogate pair at either end.
+  if (start > 0 && start < text.length && isLowSurrogate(text.charCodeAt(start))) start -= 1;
+  if (end < text.length && end > 0 && isHighSurrogate(text.charCodeAt(end - 1))) end += 1;
+  if (end <= start || end - start > MAX_SELECTION_CHARS) return null;
+  return { start, end, quote: text.slice(start, end) };
+}
+
+const SENTENCE_PUNCTUATION = /[。、，,．.！？!?「」『』（）()［］[\]…・:：;；"'“”‘’]/;
+
+/** A word-sized selection (offered as "Queue word"): at most MAX_WORD_CHARS, no spaces or sentence punctuation. */
+export function isWordSelection(quote: string): boolean {
+  const chars = [...quote];
+  return chars.length > 0 && chars.length <= MAX_WORD_CHARS && !/\s/.test(quote) && !SENTENCE_PUNCTUATION.test(quote);
+}
+
+/**
+ * The sentence holding a selection, for a card or a queued word's context: every sentence the
+ * selection touches, joined as they stand in the text. The quote itself when it touches none
+ * (it cannot: a cleaned selection is never only whitespace).
+ */
+export function selectionSentence(text: string, start: number, end: number): Sentence {
+  const touched = splitSentences(text).filter((s) => s.start < end && s.end > start);
+  if (touched.length === 0) return { text: text.slice(start, end), start, end };
+  const from = touched[0].start;
+  const to = touched[touched.length - 1].end;
+  return { text: text.slice(from, to), start: from, end: to };
+}
+
+/** A note body or question as stored: line endings normalised, trimmed. */
+export function cleanNoteText(raw: unknown): string {
+  return typeof raw === "string" ? raw.replace(/\r\n/g, "\n").trim() : "";
+}
+
+/** What the one-shot "Ask" call is told about the entry. Fixes only for corrections he has settled. */
+export interface QuestionContext {
+  entryDate: string;
+  status: JournalStatus;
+  text: string;
+  intent: string | null;
+  natural: string | null;
+  corrections: { quote: string; category: string; hint: string; outcome: CorrectionOutcome; fix: string; explanation: string }[];
+  notes: { kind: JournalNoteKind; quote: string; body: string }[];
+  selection: { quote: string; sentence: string };
+  question: string;
+}
+
+/**
+ * The user message for `answerQuestion`: the entry, what the review said (an open correction
+ * as its hint only, so the answer cannot give a fix away before he asks for it), his other
+ * notes, then the selected span with its sentence, and his question last.
+ */
+export function questionUserMessage(c: QuestionContext): string {
+  const lines: string[] = [`<entry date="${c.entryDate}" status="${c.status}">`, c.text, "</entry>"];
+  if (c.intent?.trim()) lines.push("", "<intent>", c.intent.trim(), "</intent>");
+  if (c.corrections.length > 0) {
+    lines.push("", "<corrections>");
+    for (const k of c.corrections) {
+      if (k.outcome === "open") lines.push(`- 「${k.quote}」 (${k.category}), not yet revealed to him. Hint: ${k.hint}`);
+      else if (k.outcome === "dismissed") lines.push(`- 「${k.quote}」 (${k.category}), set aside by him as not a mistake.`);
+      else lines.push(`- 「${k.quote}」 → 「${k.fix}」 (${k.category}, ${k.outcome}). ${k.explanation}`);
+    }
+    lines.push("</corrections>");
+  }
+  if (c.natural && c.status !== "hints") lines.push("", "<natural-version>", c.natural, "</natural-version>");
+  const others = c.notes.filter((n) => n.body.trim());
+  if (others.length > 0) {
+    lines.push("", "<margin-notes>");
+    for (const n of others) lines.push(`- ${n.kind}${n.quote ? ` on 「${n.quote}」` : ""}: ${n.body.trim()}`);
+    lines.push("</margin-notes>");
+  }
+  lines.push("", "<selection>", `quote: ${c.selection.quote}`, `sentence: ${c.selection.sentence}`, "</selection>");
+  lines.push("", "<question>", c.question.trim(), "</question>");
+  return lines.join("\n");
 }

@@ -545,6 +545,7 @@ export const journalNotes = pgTable(
     body: text("body").notNull().default(""),
     tags: jsonb("tags").$type<QuestionTag[]>().notNull().default([]),
     threadId: uuid("thread_id"), // a question's chat thread (phase C)
+    answer: text("answer"), // the tutor's one-shot answer to a `question` (phase B)
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

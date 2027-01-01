@@ -1,8 +1,8 @@
 "use client";
 
-import type { MarginCorrection, MarginNote } from "@/lib/journal-core";
+import { isSelfNote, type MarginCorrection, type MarginNote, type MarginPraise } from "@/lib/journal-core";
 import { PAPER_INPUT, PAPER_LABEL, PAPER_LINK, PAPER_PRIMARY, PAPER_QUIET, PaperError } from "../ui";
-import { ChatGlyph, MarkDot } from "./glyphs";
+import { ChatGlyph, MarkDot, SelfDot } from "./glyphs";
 import { MakeCard } from "./make-card";
 
 export type NoteBusy = "check" | "reveal" | "dismiss" | "queue" | null;
@@ -17,7 +17,8 @@ export interface NoteActions {
 }
 
 interface NoteBodyProps extends NoteActions {
-  note: MarginNote;
+  /** A review note; his own notes and questions render with SelfNoteBody (self-note.tsx). */
+  note: MarginCorrection | MarginPraise;
   entryId: string;
   /** The attempt field's current text (starts as his saved attempt, else the quote). */
   attempt: string;
@@ -33,16 +34,37 @@ interface NoteBodyProps extends NoteActions {
   size: "margin" | "sheet";
 }
 
+const firstLineOf = (s: string) => s.split("\n")[0].trim();
+
 /** What a collapsed note says: glyph and category, or 花丸 · the words. */
 export function noteLabel(note: MarginNote): string {
   if (note.kind === "praise") return `花丸 · ${note.quote}`;
+  if (isSelfNote(note)) return `${note.kind === "note" ? "メモ" : "あなたの質問"} · ${firstLineOf(note.body) || note.quote}`;
   if (note.outcome === "dismissed") return `間違いじゃない · ${note.quote}`;
   if (note.outcome === "self-fixed") return `${note.categoryLabel} · 直せた ✓`;
   return note.categoryLabel;
 }
 
+/** The category line above an expanded note. */
+export function noteHeading(note: MarginNote): string {
+  if (note.kind === "praise") return "花丸";
+  if (isSelfNote(note)) {
+    const head = note.kind === "note" ? "メモ · your note" : "あなたの質問";
+    return note.start === null ? `${head} · unanchored` : head;
+  }
+  return noteLabel(note);
+}
+
+/** The note's colour family: vermilion corrections, moss praise, indigo for his own, soft for set-aside. */
+export function noteTone(note: MarginNote): "shu" | "moss" | "ai" | "soft" {
+  if (note.kind === "praise") return "moss";
+  if (isSelfNote(note)) return "ai";
+  return note.outcome === "dismissed" ? "soft" : "shu";
+}
+
 export function NoteGlyph({ note }: { note: MarginNote }) {
   if (note.kind === "praise") return <MarkDot kind="praise" />;
+  if (isSelfNote(note)) return <SelfDot kind={note.kind} orphan={note.start === null} />;
   if (note.outcome === "dismissed") return <MarkDot kind="dismissed" />;
   return <MarkDot kind={note.severity} settled={note.outcome !== "open"} />;
 }
