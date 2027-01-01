@@ -69,24 +69,52 @@ export function formatSelection(selection: ChatSelection): string {
   return `「${selection.quote}」 (chars ${selection.start}–${selection.end})`;
 }
 
-/** The learner's text as stored and sent: the selection quoted on its own first line, then the message. */
-export function userMessageText(message: string, selection?: ChatSelection | null): string {
+/** Longest hidden "about" line the page may attach to a message (which margin note it came from). */
+export const MAX_ABOUT_CHARS = 600;
+
+const ABOUT_PREFIX = "[Hub: about] ";
+
+/**
+ * The learner's text as stored and sent: the selection quoted on its own first line, then the
+ * Hub's hidden "about" line when the page attached one (the margin note the tutor was opened
+ * from), then the message. The panel never shows the about line; the model reads all three.
+ */
+export function userMessageText(message: string, selection?: ChatSelection | null, about?: string | null): string {
   const body = message.trim();
-  return selection ? `${formatSelection(selection)}\n\n${body}` : body;
+  const parts: string[] = [];
+  if (selection) parts.push(formatSelection(selection));
+  const line = about ? cleanAbout(about) : "";
+  if (line) parts.push(`${ABOUT_PREFIX}${line}`);
+  parts.push(body);
+  return parts.join("\n\n");
+}
+
+/** An about line as stored: one line, whitespace collapsed, clipped to MAX_ABOUT_CHARS. */
+export function cleanAbout(raw: string): string {
+  const flat = raw.replace(/\s+/g, " ").trim();
+  const chars = Array.from(flat);
+  return chars.length <= MAX_ABOUT_CHARS ? flat : `${chars.slice(0, MAX_ABOUT_CHARS - 1).join("").trimEnd()}…`;
 }
 
 const SELECTION_LINE = /^「([\s\S]*)」 \(chars (\d+)–(\d+)\)$/;
 
-/** The inverse of userMessageText, for rendering the chip on a stored message. */
-export function parseUserText(text: string): { selection: ChatSelection | null; message: string } {
-  const split = text.indexOf("\n\n");
-  const first = split === -1 ? text : text.slice(0, split);
-  const m = SELECTION_LINE.exec(first);
-  if (!m) return { selection: null, message: text };
-  return {
-    selection: { quote: m[1], start: Number(m[2]), end: Number(m[3]) },
-    message: split === -1 ? "" : text.slice(split + 2),
-  };
+/** The inverse of userMessageText, for rendering the chip on a stored message (the about line is not shown). */
+export function parseUserText(text: string): { selection: ChatSelection | null; about: string | null; message: string } {
+  let rest = text;
+  let selection: ChatSelection | null = null;
+  const split = rest.indexOf("\n\n");
+  const m = SELECTION_LINE.exec(split === -1 ? rest : rest.slice(0, split));
+  if (m) {
+    selection = { quote: m[1], start: Number(m[2]), end: Number(m[3]) };
+    rest = split === -1 ? "" : rest.slice(split + 2);
+  }
+  let about: string | null = null;
+  if (rest.startsWith(ABOUT_PREFIX)) {
+    const end = rest.indexOf("\n\n");
+    about = (end === -1 ? rest : rest.slice(0, end)).slice(ABOUT_PREFIX.length);
+    rest = end === -1 ? "" : rest.slice(end + 2);
+  }
+  return { selection, about, message: rest };
 }
 
 /** Body validation for POST /api/chat; returns the problem or null. */
@@ -118,7 +146,8 @@ You are talking to the learner inside the JLPT Hub web app, not in claude.ai. Th
 - Where a tool takes a \`source\` or \`surface\` naming where the call came from, pass \`hub\`.
 - Follow the hygiene rules above in everything you write and log.
 - Explain in English with Japanese examples. Give readings in kana when the learner asks, or for a word above their level. Keep answers short and conversational, like a teacher at the learner's desk; use a list only when the content is a list.
-- A quoted span at the start of a message, written 「…」 (chars start–end), is what the learner selected in the attached text; the offsets index into that text. Answer about that span first.`;
+- A quoted span at the start of a message, written 「…」 (chars start–end), is what the learner selected in the attached text; the offsets index into that text. Answer about that span first.
+- A line starting \`[Hub: about]\` is added by the Hub, not typed by the learner: it names the margin note (a correction or a 花丸) they opened you from. Build on that note rather than explaining it again from scratch, and if it says the fix is not revealed yet, help them find it without giving it away unless they ask for the answer.`;
 
 /** What the tutor sees of a journal entry (a structural subset of the entry page's data). */
 export interface EntryContext {
@@ -289,6 +318,8 @@ export interface ChatRequestBody {
   message: string;
   context: { kind: "journal_entry"; id: string } | null;
   selection: ChatSelection | null;
+  /** The hidden line naming the margin note the tutor was opened from (userMessageText). */
+  about: string | null;
 }
 
 /** POST /api/chat's body, validated; a string is the 400 message. */
@@ -306,7 +337,9 @@ export function parseChatBody(raw: unknown): ChatRequestBody | string {
   }
   const selection = validateSelection(b.selection);
   if (selection === "invalid") return "selection must be {quote, start, end} with 0 ≤ start ≤ end.";
-  return { threadId: (b.threadId as string | undefined) ?? null, message: b.message, context, selection };
+  if (b.about != null && (typeof b.about !== "string" || b.about.length > MAX_ABOUT_CHARS * 2)) return "about must be a short string.";
+  const about = typeof b.about === "string" ? cleanAbout(b.about) || null : null;
+  return { threadId: (b.threadId as string | undefined) ?? null, message: b.message, context, selection, about };
 }
 
 /** POST /api/chat/approve's body. */

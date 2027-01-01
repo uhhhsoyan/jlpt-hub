@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hubNoteText, SKIPPED_BY_LEARNER, SUPERSEDED_BY_MESSAGE, toolResultBlock, type StoredMessage } from "./chat-core.ts";
-import { applyStreamEvent, insightDraft, presetsFor, setToolState, toViewItems } from "./chat-view.ts";
+import { applyStreamEvent, insightDraft, presetsFor, selectionBefore, setToolState, toViewItems } from "./chat-view.ts";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const text = (t: string) => ({ type: "text" as const, text: t });
@@ -98,4 +98,21 @@ test("live: approval then its skipped result; setToolState", () => {
   items = setToolState(items, "t1", "undone");
   assert.equal(items[0].kind === "tool" && items[0].undoable, false);
   assert.equal(applyStreamEvent(items, { t: "error", message: "x" }), items);
+});
+
+test("view: an about line stays hidden; save-as-note anchors to the nearest selection before the answer", () => {
+  const rows: StoredMessage[] = [
+    { id: "r1", role: "user", content: [text("「高いでした」 (chars 3–8)\n\n[Hub: about] About the correction on 「高いでした」\n\nなぜ？")] },
+    { id: "r2", role: "assistant", content: [text("い形容詞です。")] },
+    { id: "r3", role: "user", content: [text("ほかの例は？")] },
+    { id: "r4", role: "assistant", content: [text("寒かったです。")] },
+    { id: "r5", role: "user", content: [text("「公園」 (chars 20–22)\n\n意味は？")] },
+    { id: "r6", role: "assistant", content: [text("park です。")] },
+  ];
+  const items = toViewItems(rows);
+  assert.deepEqual(items[0], { kind: "user", id: "r1:0", text: "なぜ？", selection: { quote: "高いでした", start: 3, end: 8 } });
+  assert.deepEqual(selectionBefore(items, "r2:0"), { quote: "高いでした", start: 3, end: 8 });
+  assert.deepEqual(selectionBefore(items, "r4:0"), { quote: "高いでした", start: 3, end: 8 });
+  assert.deepEqual(selectionBefore(items, "r6:0"), { quote: "公園", start: 20, end: 22 });
+  assert.equal(selectionBefore(toViewItems([{ id: "a", role: "user", content: [text("hi")] }, { id: "b", role: "assistant", content: [text("yo")] }]), "b:0"), null);
 });

@@ -9,7 +9,8 @@ export const maxDuration = 300;
 /**
  * POST /api/chat: one learner message to the tutor, answered as an NDJSON stream of
  * ChatStreamEvent lines (lib/types.ts). Body: { threadId?, message, context?: {kind:
- * "journal_entry", id}, selection?: {quote, start, end} }. Without threadId a thread is
+ * "journal_entry", id}, selection?: {quote, start, end}, about?: string } (about: the hidden line naming
+ * the margin note the tutor was opened from). Without threadId a thread is
  * created (titled from the message) and announced first with a `thread` event. An existing
  * thread keeps the context it was created with. Signed in only.
  */
@@ -34,7 +35,7 @@ export async function POST(request: Request): Promise<Response> {
     contextKind: body.context?.kind ?? null,
     contextId: body.context?.id ?? null,
   });
-  return respondToMessage(request, thread, { message: body.message, selection: body.selection, created });
+  return respondToMessage(request, thread, { message: body.message, selection: body.selection, about: body.about, created });
 }
 
 function jsonError(error: string, status: number): Response {

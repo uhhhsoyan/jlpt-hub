@@ -148,7 +148,7 @@ async function loopDeps(ctx: RunContext, thread: ChatThreadRow): Promise<LoopDep
 export function respondToMessage(
   request: Request,
   thread: ChatThreadRow,
-  input: { message: string; selection: ChatSelection | null; created: boolean },
+  input: { message: string; selection: ChatSelection | null; about: string | null; created: boolean },
 ): Response {
   return ndjsonResponse(request, thread, async (ctx) => {
     if (input.created) ctx.emit({ t: "thread", threadId: thread.id, title: thread.title });
@@ -161,7 +161,7 @@ export function respondToMessage(
       ctx.messageIds.push(id);
       added.push({ id, role: "user", content });
     }
-    const content: ChatContentBlock[] = [{ type: "text", text: userMessageText(input.message, input.selection) }];
+    const content: ChatContentBlock[] = [{ type: "text", text: userMessageText(input.message, input.selection, input.about) }];
     const id = await ctx.persist("user", content);
     ctx.messageIds.push(id);
     added.push({ id, role: "user", content });

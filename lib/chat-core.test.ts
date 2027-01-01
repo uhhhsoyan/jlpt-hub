@@ -17,6 +17,7 @@ import {
   toApiMessages,
   toolResultBlock,
   userMessageText,
+  type ChatRequestBody,
   type EntryContext,
   type StoredMessage,
 } from "./chat-core.ts";
@@ -63,8 +64,8 @@ test("selection: quoted on its own first line and parsed back", () => {
   const sel = { quote: "としょかんで", start: 5, end: 11 };
   const text = userMessageText("  なぜ違う？ ", sel);
   assert.equal(text, "「としょかんで」 (chars 5–11)\n\nなぜ違う？");
-  assert.deepEqual(parseUserText(text), { selection: sel, message: "なぜ違う？" });
-  assert.deepEqual(parseUserText("plain\n\nmessage"), { selection: null, message: "plain\n\nmessage" });
+  assert.deepEqual(parseUserText(text), { selection: sel, about: null, message: "なぜ違う？" });
+  assert.deepEqual(parseUserText("plain\n\nmessage"), { selection: null, about: null, message: "plain\n\nmessage" });
   assert.equal(userMessageText("hi", null), "hi");
 });
 
@@ -167,7 +168,26 @@ test("chat body: validation", () => {
     message: "x",
     context: { kind: "journal_entry", id: UUID },
     selection: { quote: "a", start: 1, end: 2 },
+    about: null,
   });
+  assert.equal((parseChatBody({ message: "x", about: "  About the\n correction  " }) as ChatRequestBody).about, "About the correction");
+  assert.equal((parseChatBody({ message: "x", about: "   " }) as ChatRequestBody).about, null);
+  assert.equal(typeof parseChatBody({ message: "x", about: 3 }), "string");
+  assert.equal(typeof parseChatBody({ message: "x", about: "a".repeat(5000) }), "string");
+});
+
+test("about line: stored between the selection and the message, hidden again when parsed", () => {
+  const sel = { quote: "高いでした", start: 10, end: 15 };
+  const text = userMessageText("なぜ？", sel, "About the correction on 「高いでした」:\nい-adjective past");
+  assert.equal(text, "「高いでした」 (chars 10–15)\n\n[Hub: about] About the correction on 「高いでした」: い-adjective past\n\nなぜ？");
+  assert.deepEqual(parseUserText(text), { selection: sel, about: "About the correction on 「高いでした」: い-adjective past", message: "なぜ？" });
+  // Without a selection (an orphaned note) the about line leads.
+  const bare = userMessageText("hi", null, "About the 花丸");
+  assert.deepEqual(parseUserText(bare), { selection: null, about: "About the 花丸", message: "hi" });
+  // A message that merely mentions the marker mid-text is left alone.
+  assert.deepEqual(parseUserText("see [Hub: about] x"), { selection: null, about: null, message: "see [Hub: about] x" });
+  assert.equal(userMessageText("hi", null, "   "), "hi");
+  assert.ok(HUB_ADDENDUM.includes("[Hub: about]"));
 });
 
 test("approve body: validation", () => {
