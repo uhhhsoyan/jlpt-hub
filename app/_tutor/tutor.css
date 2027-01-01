@@ -1,0 +1,32 @@
+/* The tutor panel (app/_tutor): the streaming caret and the sheet's motion. Colours are the
+   paper tokens (themes.css); type is mincho for the tutor, Geist for everything else. */
+
+.tutor-caret {
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  background: var(--ink);
+  opacity: 0.35;
+  animation: tutor-blink 1s steps(2, start) infinite;
+}
+
+@keyframes tutor-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+.tutor-sheet {
+  transition: height 220ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tutor-caret {
+    animation: none;
+  }
+  .tutor-sheet {
+    transition: none;
+  }
+}
