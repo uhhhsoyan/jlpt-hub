@@ -52,7 +52,7 @@ import type {
 } from "@/lib/types";
 
 /**
- * The study ledger's write path, shared by the MCP tools (app/mcp/route.ts) and
+ * The study ledger's write path, shared by the MCP tools (lib/mcp-server.ts) and
  * anything else that logs graded questions without going through the photo-upload
  * flow. Sessions logged here land as `confirmed`: the human review happened in the
  * conversation that produced them (page photo + voiceover), so there is nothing left
