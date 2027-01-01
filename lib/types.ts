@@ -489,3 +489,50 @@ export const OUTPUT_CARD_STATUS_LABEL: Record<OutputCardStatus, string> = {
 export function isOutputCardStatus(v: string): v is OutputCardStatus {
   return (OUTPUT_CARD_STATUSES as readonly string[]).includes(v);
 }
+
+// ---- The tutor (docs/plans/11-journal-v2.md, phase C) -------------------------------------------
+
+/** What a chat thread is about; null on a context-free thread (/chat). */
+export const CHAT_CONTEXT_KINDS = ["journal_entry"] as const;
+export type ChatContextKind = (typeof CHAT_CONTEXT_KINDS)[number];
+export function isChatContextKind(v: unknown): v is ChatContextKind {
+  return typeof v === "string" && (CHAT_CONTEXT_KINDS as readonly string[]).includes(v);
+}
+
+export type ChatRole = "user" | "assistant";
+
+/**
+ * One stored content block: the Messages API (beta) block params, which is what the model's
+ * response blocks are replayed as. Type-only, so client code importing lib/types stays SDK-free.
+ */
+export type ChatContentBlock = import("@anthropic-ai/sdk/resources/beta/messages/messages").BetaContentBlockParam;
+
+/** A span of the attached text the learner selected; offsets are UTF-16 indices into it. */
+export interface ChatSelection {
+  quote: string;
+  start: number;
+  end: number;
+}
+
+/** A thread as the switcher and /chat list it. Dates are ISO strings (client-safe). */
+export interface ThreadSummary {
+  id: string;
+  title: string;
+  contextKind: ChatContextKind | null;
+  contextId: string | null;
+  lastMessageAt: string;
+  createdAt: string;
+}
+
+/**
+ * The chat routes' NDJSON stream (one JSON object per line). `done` closes every successful
+ * response, including one that ends on `approval_required`; `error` ends a failed one.
+ */
+export type ChatStreamEvent =
+  | { t: "thread"; threadId: string; title: string }
+  | { t: "text"; delta: string }
+  | { t: "tool_start"; id: string; name: string; input: unknown }
+  | { t: "tool_result"; id: string; summary: string; isError: boolean; undo: boolean }
+  | { t: "approval_required"; id: string; name: string; input: unknown; summary: string }
+  | { t: "done"; threadId: string; messageIds: string[] }
+  | { t: "error"; message: string };

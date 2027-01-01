@@ -13,6 +13,9 @@ const nextConfig: NextConfig = {
     // Turbopack's static trace finds it today too; this keeps it in the bundle if the read path
     // ever stops being statically analysable.
     "/mcp": ["./docs/claude-ai-project-instructions.md"],
+    // The tutor's system prompt starts with the same served instructions (lib/chat-run.ts).
+    "/api/chat": ["./docs/claude-ai-project-instructions.md"],
+    "/api/chat/approve": ["./docs/claude-ai-project-instructions.md"],
   },
 };
 

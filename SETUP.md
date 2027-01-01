@@ -152,7 +152,7 @@ project, Claude Code, the mobile app — instead of appending to a CSV. Tools:
 `queue_vocab`, `get_vocab_queue`, `update_vocab_queue` (status, or per-row `edits`),
 `send_feedback`, `get_feedback`, `update_feedback` (the feedback inbox, below), and the memory
 tools `memory_recall` / `memory_reflect`.
-Source: `app/mcp/route.ts`, write path in `lib/ledger.ts`, tag matching in `lib/item-match.ts`.
+Source: `lib/mcp-server.ts` (tools; `app/mcp/route.ts` is the HTTP endpoint), write path in `lib/ledger.ts`, tag matching in `lib/item-match.ts`.
 `get_instructions` serves the claude.ai-side instructions from
 `docs/claude-ai-project-instructions.md` (the block below its first `---`; traced into the
 `/mcp` function by `outputFileTracingIncludes` in `next.config.ts`), so the project itself
@@ -179,7 +179,7 @@ holds only a short stub.
    After a deploy that adds or changes tools, disconnect and reconnect the connector: a
    running claude.ai chat keeps the tool list it loaded and does not see new tools until
    then (observed after the deploy that added the vocab-queue tools). Bump
-   `SERVER_INFO.version` in `app/mcp/route.ts` (minor) whenever tools are added or changed.
+   `SERVER_INFO.version` in `lib/mcp-server.ts` (minor) whenever tools are added or changed.
 4. **Claude Code:** `.mcp.json` at the repo root already points at production and reads the
    token from `$MCP_TOKEN` in your shell (`export MCP_TOKEN=…`). Or:
    `claude mcp add --transport http study-ledger https://<host>/mcp --header "Authorization: Bearer <token>"`.
