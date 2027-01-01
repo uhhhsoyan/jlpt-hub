@@ -6,6 +6,8 @@ Japanese typography and notebook aesthetics), summarised in "What the research s
 was plan 11's whole scope before; it is now one part of this plan because the chat and the
 page are one experience.
 
+Phase C, part 1 (2026-12-31, in review): `feat/tutor-core` (chat tables, the streaming route, the in-process MCP tools, receipts) and `feat/tutor-ui` (the reusable tutor panel, `/chat`); mounting the panel on the entry page and the "Ask" hookup follow once phase B merges.
+
 ## Why
 
 Plan 10 built the loop: write, hints, self-correct, reveal, keep. It works, and Eric has used
@@ -222,7 +224,7 @@ One concept replaces "corrections list": a **margin note**, anchored to a span.
   attached, prefer tools over telling the learner to do it, show Japanese with readings on
   request, match the instructions' hygiene rules). Prompt caching on the instructions block.
 - **Tools, all of them**: the chat route builds the same `McpServer` the connector uses
-  (`buildServer()` in `app/mcp/route.ts`) and talks to it in-process over the MCP SDK's
+  (`buildServer()`, now in `lib/mcp-server.ts`) and talks to it in-process over the MCP SDK's
   `InMemoryTransport`, converting `tools/list` to Messages API tool definitions and routing
   `tool_use` to `tools/call`. No HTTP hop, no token, works in local dev, and every tool the
   claude.ai project has (28 today) is available with identical behaviour. The Messages API

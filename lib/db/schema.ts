@@ -581,3 +581,43 @@ export type OutputCardRow = typeof outputCards.$inferSelect;
 
 // Better Auth's tables (the app login), generated; see the file's header.
 export * from "./auth-schema";
+
+// ---- The tutor (docs/plans/11-journal-v2.md, phase C) -------------------------------------------
+// A chat thread and its messages. `content` is the Messages API content blocks exactly as sent
+// or received (text, thinking, tool_use, tool_result, compaction), so the history round-trips
+// to the model unchanged; lib/chat.ts merges consecutive same-role rows when it replays them.
+// context_kind/context_id name what the thread is about (a journal entry); no FK because the
+// context can be of several kinds, so a deleted entry leaves its threads context-free in effect.
+import type { ChatContentBlock, ChatContextKind, ChatRole } from "@/lib/types";
+
+export const chatThreads = pgTable(
+  "chat_threads",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    title: text("title").notNull(),
+    contextKind: text("context_kind").$type<ChatContextKind>(),
+    contextId: uuid("context_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    lastMessageAt: timestamp("last_message_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("chat_threads_context").on(t.contextKind, t.contextId), index("chat_threads_last").on(t.lastMessageAt)],
+);
+
+export type ChatThreadRow = typeof chatThreads.$inferSelect;
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => chatThreads.id, { onDelete: "cascade" }),
+    role: text("role").$type<ChatRole>().notNull(),
+    content: jsonb("content").$type<ChatContentBlock[]>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("chat_messages_thread").on(t.threadId, t.createdAt)],
+);
+
+export type ChatMessageRow = typeof chatMessages.$inferSelect;
