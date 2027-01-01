@@ -1,42 +1,40 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/auth";
+import { todayEntryDate } from "@/lib/journal-core";
 import { blobEnabled } from "@/lib/storage";
-import { ComposeForm } from "../compose-form";
-import { PhotoComposeForm } from "../photo-compose-form";
+import { DateHeader } from "../_page/date-header";
+import { ChevronLeft } from "../_page/glyphs";
+import { PhotoComposeForm } from "../_page/photo-compose-form";
 
 export const dynamic = "force-dynamic";
-// "Get feedback" runs the review from this page, "Transcribe" the transcription; either can
-// take a minute or two.
+// "Transcribe" uploads the photos and runs the transcription from this page: up to a minute or two.
 export const maxDuration = 300;
 
-export const metadata: Metadata = { title: "New journal entry · JLPT Hub" };
+export const metadata: Metadata = { title: "Photo of a journal page · JLPT Hub" };
 
-const TAB = "rounded-full px-3 py-1";
-const TAB_ON = `${TAB} bg-indigo-600 font-semibold text-white`;
-const TAB_OFF = `${TAB} border border-neutral-300 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800`;
-
+/**
+ * Typing starts on /journal itself now (today's page), so /journal/new only keeps the photo
+ * path: `?mode=photo` (the camera glyph on today's page) makes a handwritten entry.
+ */
 export default async function NewJournalEntryPage({ searchParams }: { searchParams: Promise<{ mode?: string | string[] }> }) {
   const { mode } = await searchParams;
-  const photo = mode === "photo";
-  await requireSession(photo ? "/journal/new?mode=photo" : "/journal/new");
+  if (mode !== "photo") redirect("/journal");
+  await requireSession("/journal/new?mode=photo");
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-8 font-sans">
-      <header className="flex flex-col gap-2">
-        <Link href="/journal" className="self-start text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400">
-          ← Journal
+    <div className="@container/page j-paper j-grid min-h-[calc(100dvh-var(--app-topbar-h))]">
+      <div className="mx-auto flex w-full max-w-[680px] flex-col gap-5 px-6 pb-16 @min-[46rem]/page:pt-6">
+        <Link href="/journal" className="-ml-2 flex h-11 items-center gap-1.5 self-start px-2 text-[13px] text-ink-soft hover:text-ink">
+          <ChevronLeft size={18} />
+          <span lang="ja">今日のページ</span>
         </Link>
-        <h1 className="text-xl font-bold tracking-tight">New entry</h1>
-        <nav aria-label="How you wrote it" className="flex gap-2 text-sm">
-          <Link href="/journal/new" aria-current={photo ? undefined : "page"} className={photo ? TAB_OFF : TAB_ON}>
-            Type
-          </Link>
-          <Link href="/journal/new?mode=photo" aria-current={photo ? "page" : undefined} className={photo ? TAB_ON : TAB_OFF}>
-            Photo
-          </Link>
-        </nav>
-      </header>
-      {photo ? <PhotoComposeForm blobEnabled={blobEnabled()} /> : <ComposeForm entryId={null} />}
+        <DateHeader entryDate={todayEntryDate()} />
+        <p className="j-mincho text-[14px] leading-[1.7] text-ink-soft">
+          <span lang="ja">手書きのページ</span> · photos of a page you wrote by hand. They are read exactly as written, then you check the reading before the tutor sees it.
+        </p>
+        <PhotoComposeForm blobEnabled={blobEnabled()} />
+      </div>
     </div>
   );
 }

@@ -206,3 +206,95 @@
   --color-indigo-900: oklch(35.9% 0.1099 250);
   --color-indigo-950: oklch(25.7% 0.0687 250);
 }
+
+/*
+ * Journal paper (docs/plans/11-journal-v2.md, "Ground"): the journal's own paper, ink and
+ * vermilion, layered on the active theme and used only by the journal pages. Light themes
+ * share the base paper with a small hue shift (sakura a touch pink, matcha a touch green);
+ * dark themes share the dark paper (onsen warmer, ai bluer). Text tokens (ink, ink-soft, shu,
+ * ai, moss) stay at 4.5:1 or better on paper, paper-2 and paper-3; shu-mark is for marks only.
+ * --shu-small is the vermilion for text under 14px (lighter in the dark themes).
+ */
+:root,
+[data-theme="light"] {
+  --paper: #f6f0e4;
+  --paper-2: #ede3cf;
+  --paper-3: #fbf7ee;
+  --ink: #2b2622;
+  --ink-soft: #5b5249;
+  --shu: #b02a16;
+  --shu-small: #b02a16;
+  --shu-mark: #c8321e;
+  --ai: #2f4a6b;
+  --moss: #566342;
+}
+
+:root[data-theme="sakura"],
+[data-theme="sakura"] {
+  --paper: #f8efec;
+  --paper-2: #f0e0db;
+  --paper-3: #fcf7f5;
+  --ink: #2e2424;
+  --ink-soft: #5e4f4f;
+  --shu: #ae2818;
+  --shu-small: #ae2818;
+  --shu-mark: #c8321e;
+  --ai: #2f4a6b;
+  --moss: #52603f;
+}
+
+:root[data-theme="matcha"],
+[data-theme="matcha"] {
+  --paper: #f2f0e2;
+  --paper-2: #e5e3cc;
+  --paper-3: #f9f8ef;
+  --ink: #272821;
+  --ink-soft: #535446;
+  --shu: #ac2a16;
+  --shu-small: #ac2a16;
+  --shu-mark: #c8321e;
+  --ai: #2d486a;
+  --moss: #4e5c37;
+}
+
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  --paper: #1b1815;
+  --paper-2: #24201c;
+  --paper-3: #2a2521;
+  --ink: #e6dcc8;
+  --ink-soft: #a89f8e;
+  --shu: #e8705a;
+  --shu-small: #f08a74;
+  --shu-mark: #e8705a;
+  --ai: #8da6c4;
+  --moss: #8fa06e;
+}
+
+:root[data-theme="onsen"],
+[data-theme="onsen"] {
+  --paper: #1d1714;
+  --paper-2: #27201b;
+  --paper-3: #2d2520;
+  --ink: #e8dcc6;
+  --ink-soft: #ac9f8c;
+  --shu: #e8705a;
+  --shu-small: #f08a74;
+  --shu-mark: #e8705a;
+  --ai: #8fb0c0;
+  --moss: #93a46f;
+}
+
+:root[data-theme="ai"],
+[data-theme="ai"] {
+  --paper: #171a20;
+  --paper-2: #1f232b;
+  --paper-3: #252a33;
+  --ink: #e2ddd0;
+  --ink-soft: #a3a1a0;
+  --shu: #e8705a;
+  --shu-small: #f08a74;
+  --shu-mark: #e8705a;
+  --ai: #9cb3d2;
+  --moss: #93a273;
+}

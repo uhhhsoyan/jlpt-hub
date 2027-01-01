@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./themes.css";
 @import "./decor.css";
+@import "./journal-paper.css";
 
 /* `dark:` follows the active theme's appearance (set on <html> by the inline
    theme script in layout.tsx), not the OS media query, so dark themes apply by
@@ -15,6 +16,16 @@
   --color-border: var(--border);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-paper: var(--paper);
+  --color-paper-2: var(--paper-2);
+  --color-paper-3: var(--paper-3);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-shu: var(--shu);
+  --color-shu-small: var(--shu-small);
+  --color-shu-mark: var(--shu-mark);
+  --color-ai-ink: var(--ai);
+  --color-moss: var(--moss);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }

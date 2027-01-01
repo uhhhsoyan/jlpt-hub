@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Desktop: the page, the margin and the tutor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&family=Zen+Old+Mincho:wght@400;500;700&family=Geist:wght@400;500;600&display=swap">
+<style>
+body{margin:0}
+a{color:#2B2622;text-decoration:none}a:hover{color:#B02A16}
+</style>
+</helmet>
+<div style="width:1440px;height:960px;box-sizing:border-box;overflow:hidden;display:flex;font-family:Geist,system-ui,sans-serif;color:#2B2622;background:#F6F0E4">
+  <nav aria-label="Hub" style="width:56px;flex:0 0 auto;background:#EDE3CF;border-right:1px solid rgba(43,38,34,.12);display:flex;flex-direction:column;align-items:center;gap:6px;padding-top:14px">
+    <span style="font-family:'Zen Old Mincho',serif;font-size:13px;letter-spacing:.1em;color:#5B5249;margin-bottom:8px">日</span>
+    <a href="#" aria-label="Home" style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5B5249" stroke-width="1.7" aria-hidden="true"><path d="M3 11l9-7 9 7v9H3z"></path></svg></a>
+    <a href="#" aria-label="Journal" style="width:40px;height:40px;border-radius:10px;background:#F6F0E4;display:flex;align-items:center;justify-content:center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#B02A16" stroke-width="1.7" aria-hidden="true"><path d="M5 3h12a2 2 0 012 2v16H7a2 2 0 01-2-2z"></path><path d="M9 7h6M9 11h6"></path></svg></a>
+    <a href="#" aria-label="Practice" style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5B5249" stroke-width="1.7" aria-hidden="true"><path d="M5 4h14v16H5z"></path><path d="M9 9l2 2 4-4"></path></svg></a>
+    <a href="#" aria-label="Vocab queue" style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5B5249" stroke-width="1.7" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"></path></svg></a>
+    <a href="#" aria-label="Chat" style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5B5249" stroke-width="1.7" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path></svg></a>
+  </nav>
+  <aside aria-label="Entries" style="width:280px;flex:0 0 auto;background:#EDE3CF;border-right:1px solid rgba(43,38,34,.12);display:flex;flex-direction:column;overflow:hidden">
+    <div style="padding:18px 18px 0 18px;display:flex;align-items:center;justify-content:space-between">
+      <h1 style="margin:0;font-family:'Zen Old Mincho',serif;font-weight:500;font-size:18px;letter-spacing:.06em">日記</h1>
+      <a href="#" aria-label="Today's page" style="width:36px;height:36px;border-radius:18px;background:#2B2622;display:flex;align-items:center;justify-content:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F6F0E4" stroke-width="1.8" aria-hidden="true"><path d="M3 20l4-1 11-11-3-3L4 16z"></path></svg></a>
+    </div>
+    <label style="margin:12px 18px 0 18px;display:flex;align-items:center;gap:8px;height:36px;padding:0 10px;border-radius:18px;background:#F6F0E4;border:1px solid rgba(43,38,34,.14)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5B5249" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="M20 20l-4.5-4.5"></path></svg><input type="search" placeholder="検索" style="flex:1 1 0;min-width:0;border:0;background:transparent;font-size:13px;outline:none;color:#2B2622"></label>
+    <div style="margin:12px 18px 0 18px;display:grid;grid-template-columns:repeat(7, minmax(0, 1fr));gap:2px;font-size:10px;text-align:center;color:#5B5249">
+      <span style="grid-column:1 / span 7;text-align:left;font-family:'Klee One',cursive;font-size:13px;color:#2B2622;margin-bottom:4px">12月 · 師走</span>
+      <span></span><span>1</span><span style="background:#F6F0E4;border-radius:10px">2</span><span>3</span><span style="background:#F6F0E4;border-radius:10px">4</span><span>5</span><span style="background:#F6F0E4;border-radius:10px">6</span>
+      <span style="background:#F6F0E4;border-radius:10px">7</span><span>8</span><span style="background:#F6F0E4;border-radius:10px">9</span><span style="background:#F6F0E4;border-radius:10px">10</span><span>11</span><span>12</span><span style="background:#F6F0E4;border-radius:10px">13</span>
+      <span style="background:#F6F0E4;border-radius:10px">14</span><span>15</span><span style="background:#F6F0E4;border-radius:10px">16</span><span>17</span><span style="background:#F6F0E4;border-radius:10px">18</span><span>19</span><span>20</span>
+      <span style="background:#F6F0E4;border-radius:10px">21</span><span>22</span><span style="background:#F6F0E4;border-radius:10px">23</span><span>24</span><span>25</span><span style="background:#F6F0E4;border-radius:10px">26</span><span>27</span>
+      <span style="background:#F6F0E4;border-radius:10px">28</span><span style="background:#F6F0E4;border-radius:10px">29</span><span style="background:#F6F0E4;border-radius:10px">30</span><span style="background:#2B2622;color:#F6F0E4;border-radius:10px">31</span><span></span><span></span><span></span>
+    </div>
+    <div style="margin-top:14px;flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column">
+      <a href="#" aria-current="page" style="display:flex;gap:10px;padding:10px 18px;background:#F6F0E4;border-left:3px solid #B02A16"><span style="font-family:'Klee One',cursive;font-size:18px;width:26px;flex:0 0 auto">31</span><span style="min-width:0"><span style="display:block;font-family:{{learnerFont}};font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">今日は朝早く起きて、友達と新宿へ…</span><span style="display:block;font-size:10px;color:#5B5249;margin-top:2px"><span style="color:#B02A16">朱 3</span> · <span style="color:#566342">花丸 1</span></span></span></a>
+      <a href="#" style="display:flex;gap:10px;padding:10px 18px;border-left:3px solid transparent"><span style="font-family:'Klee One',cursive;font-size:18px;width:26px;flex:0 0 auto">30</span><span style="min-width:0"><span style="display:block;font-family:{{learnerFont}};font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">雪が降りそうです。今年はもう…</span><span style="display:block;font-size:10px;color:#5B5249;margin-top:2px"><span style="color:#B02A16">朱 1</span> · <span style="color:#566342">花丸 2</span> · 手書き</span></span></a>
+      <a href="#" style="display:flex;gap:10px;padding:10px 18px;border-left:3px solid transparent"><span style="font-family:'Klee One',cursive;font-size:18px;width:26px;flex:0 0 auto">29</span><span style="min-width:0"><span style="display:block;font-family:{{learnerFont}};font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">仕事が休みだったので、一日中…</span><span style="display:block;font-size:10px;color:#5B5249;margin-top:2px"><span style="color:#B02A16">朱 2</span> · 直せた 2</span></span></a>
+      <a href="#" style="display:flex;gap:10px;padding:10px 18px;border-left:3px solid transparent"><span style="font-family:'Klee One',cursive;font-size:18px;width:26px;flex:0 0 auto">28</span><span style="min-width:0"><span style="display:block;font-family:{{learnerFont}};font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">妹に電話をかけました。</span><span style="display:block;font-size:10px;color:#5B5249;margin-top:2px"><span style="color:#566342">花丸 1</span> · 間違いなし</span></span></a>
+      <span style="padding:14px 18px 4px 18px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#5B5249">11月 · 霜月</span>
+      <a href="#" style="display:flex;gap:10px;padding:10px 18px;border-left:3px solid transparent"><span style="font-family:'Klee One',cursive;font-size:18px;width:26px;flex:0 0 auto">30</span><span style="min-width:0"><span style="display:block;font-family:{{learnerFont}};font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">試験の前の日、ぜんぜん眠れ…</span><span style="display:block;font-size:10px;color:#5B5249;margin-top:2px"><span style="color:#B02A16">朱 4</span> · 直せた 1</span></span></a>
+    </div>
+  </aside>
+  <main style="flex:1 1 0;min-width:0;background-color:#F6F0E4;background-image:radial-gradient(circle,rgba(43,38,34,.10) .8px,transparent .9px);background-size:16px 16px;overflow:hidden;display:flex;justify-content:center">
+    <div style="width:680px;flex:0 0 auto;padding:40px 0 0 0;display:flex;flex-direction:column">
+      <div style="display:flex;align-items:baseline;gap:14px"><h2 style="margin:0;font-family:'Klee One',cursive;font-weight:600;font-size:40px;line-height:1.1">12月31日</h2><span style="font-family:'Klee One',cursive;font-size:16px;color:#5B5249">水曜日</span><span style="font-family:'Zen Old Mincho',serif;font-size:12px;letter-spacing:.08em;color:#5B5249">2026年 · 師走 · Dec 31</span><span style="flex:1 1 0"></span><span style="font-family:'Zen Old Mincho',serif;font-size:12px;letter-spacing:.08em;color:#B02A16">朱 3 · 花丸 1 · 直せた 1</span></div>
+      <div style="height:1px;background:#2B2622;opacity:.35;margin-top:12px"></div>
+      <p style="margin:12px 0 0 0;font-family:'Zen Old Mincho',serif;font-size:14px;line-height:1.75;color:#5B5249;max-width:420px"><span style="color:#B02A16;letter-spacing:.1em;margin-right:8px">一言</span>よく書けています。い形容詞の過去形と、「〜たい」の過去形を見直しましょう。</p>
+      <div style="display:flex;gap:28px;margin-top:22px">
+        <div style="width:400px;flex:0 0 auto;font-family:{{learnerFont}};font-size:19px;line-height:2.15;letter-spacing:.04em;white-space:pre-wrap;word-break:auto-phrase;overflow-wrap:anywhere">今日は朝早く起きて、友達と<span style="background:rgba(47,74,107,.14);border-radius:2px;padding:0 1px">新宿へ</span>行きました。天気がよかったですから、公園を散歩しました。昼ごはんはラーメンを食べました。とてもおいしかったですが、ちょっと<span style="background:rgba(200,50,30,.14);box-shadow:inset 0 -2px 0 #C8321E;border-radius:2px;padding:0 1px">高いでした</span>。
+<span style="box-shadow:inset 0 -2px 0 #C8321E;padding:0 1px">[I wanted to buy a book]</span> でも、時間がありませんでした。明日は日本語の試験がありますから、今晩<span style="box-shadow:inset 0 -1px 0 #566342;padding:0 1px">勉強するつもりです</span>。</div>
+        <div style="width:252px;flex:0 0 auto;display:flex;flex-direction:column;gap:10px;padding-top:2px">
+          <button type="button" style="all:unset;cursor:pointer;display:flex;gap:8px;align-items:flex-start;font-size:12px;color:#2F4A6B"><span style="width:8px;height:8px;border-radius:4px;background:#2F4A6B;margin-top:5px;flex:0 0 auto"></span><span style="font-family:'Zen Old Mincho',serif;font-size:13px;line-height:1.6">あなたの質問 · なぜ「に」じゃなくて「へ」？</span></button>
+          <div style="margin-top:84px;border-left:2px solid #C8321E;padding:2px 0 2px 12px;display:flex;flex-direction:column;gap:6px">
+            <span style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#B02A16">活用 · 直せた ✓</span>
+            <p style="margin:0;font-family:{{learnerFont}};font-size:15px;line-height:1.6"><span style="text-decoration:line-through;color:#5B5249">高いでした</span> → <span style="color:#B02A16">高かったです</span></p>
+            <p style="margin:0;font-family:'Zen Old Mincho',serif;font-size:13px;line-height:1.7;color:#2B2622">い形容詞は形容詞そのものが過去形になります。「です」は変わりません。</p>
+            <p style="margin:0;font-size:11px;color:#5B5249">あなたの直し：<span lang="ja" style="font-family:{{learnerFont}};font-size:13px;color:#2B2622">高かったです</span></p>
+            <div style="display:flex;gap:10px;font-size:12px"><a href="#" style="color:#2F4A6B">聞く</a><a href="#" style="color:#5B5249">カード</a><a href="#" style="color:#5B5249">間違いじゃない</a></div>
+          </div>
+          <button type="button" style="all:unset;cursor:pointer;display:flex;gap:8px;align-items:flex-start;margin-top:4px"><span style="width:8px;height:8px;border-radius:4px;border:1.5px solid #C8321E;box-sizing:border-box;margin-top:5px;flex:0 0 auto"></span><span style="font-size:12px;letter-spacing:.06em;color:#B02A16">言えなかったこと · gap</span></button>
+          <button type="button" style="all:unset;cursor:pointer;display:flex;gap:8px;align-items:flex-start"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#566342" stroke-width="2" aria-hidden="true" style="margin-top:3px;flex:0 0 auto"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle></svg><span style="font-size:12px;letter-spacing:.06em;color:#566342">花丸 · 〜つもりです</span></button>
+        </div>
+      </div>
+      <div style="margin-top:26px;display:flex;flex-direction:column;gap:8px;max-width:440px">
+        <div style="display:flex;align-items:center;gap:10px"><span style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#5B5249">先生の書き方</span><button type="button" style="height:26px;padding:0 10px;border:1px solid rgba(43,38,34,.2);border-radius:13px;background:transparent;font-size:11px;color:#2B2622">ふりがな：知らない漢字だけ</button></div>
+        <p style="margin:0;font-family:'Zen Old Mincho',serif;font-size:16px;line-height:2.2">今日は朝早く起きて、友達と<ruby>新宿<rt style="font-size:.5em;color:#5B5249">しんじゅく</rt></ruby>へ行きました。天気がよかったので、公園を<ruby>散歩<rt style="font-size:.5em;color:#5B5249">さんぽ</rt></ruby>しました。昼ごはんはラーメンを食べました。とてもおいしかったですが、少し高かったです。本を買いたかったのですが、時間がありませんでした。</p>
+      </div>
+    </div>
+  </main>
+  <aside aria-label="Tutor" style="width:380px;flex:0 0 auto;background:#FBF7EE;border-left:1px solid rgba(43,38,34,.12);display:flex;flex-direction:column;overflow:hidden">
+    <div style="padding:18px 18px 10px 18px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(43,38,34,.1)">
+      <button type="button" style="display:flex;align-items:center;gap:6px;height:32px;border:0;background:transparent;font-family:'Zen Old Mincho',serif;font-size:14px;color:#2B2622;padding:0"><span>先生 · 高いでした について</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5B5249" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+      <span style="font-size:12px;color:#5B5249">2 threads</span>
+    </div>
+    <div style="flex:1 1 0;min-height:0;overflow:hidden;padding:16px 18px 0 18px;display:flex;flex-direction:column;gap:14px">
+      <div style="align-self:flex-end;max-width:88%;background:#EDE3CF;border-radius:16px 16px 4px 16px;padding:10px 14px;font-size:14px;line-height:1.55">なんで「高いでした」はだめですか。「おいしかったです」は合っていましたか。</div>
+      <p style="margin:0;font-family:'Zen Old Mincho',serif;font-size:14px;line-height:1.8">「おいしかったです」は合っています。い形容詞は形容詞そのものが過去形になります：高い → <span style="color:#B02A16">高かった</span>。「です」はそのまま。「〜いでした」は、な形容詞と名詞のパターン（静かでした、雨でした）です。</p>
+      <p style="margin:0;font-family:'Zen Old Mincho',serif;font-size:14px;line-height:1.8">同じ日記の <a href="#" style="color:#2F4A6B;border-bottom:1px solid rgba(47,74,107,.4)">「よかったですから」</a> は正しく使えています。</p>
+      <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid rgba(43,38,34,.16);border-radius:12px;background:#F6F0E4"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#566342" stroke-width="2" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg><span style="font-size:13px;flex:1 1 0">Queued <span lang="ja" style="font-family:{{learnerFont}}">高い</span> · い形容詞の過去形</span><button type="button" style="height:28px;padding:0 8px;border:0;background:transparent;font-size:12px;color:#5B5249">Undo</button></div>
+      <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid rgba(176,42,22,.35);border-radius:12px;background:#F6F0E4"><span style="font-size:13px;flex:1 1 0;line-height:1.5">Mark <span lang="ja" style="font-family:{{learnerFont}}">「新宿へ」</span> as not a mistake?</span><button type="button" style="height:30px;padding:0 10px;border:0;border-radius:15px;background:#2B2622;color:#F6F0E4;font-size:12px">Approve</button><button type="button" style="height:30px;padding:0 8px;border:0;background:transparent;font-size:12px;color:#5B5249">Skip</button></div>
+      <div style="display:flex;gap:4px"><button type="button" style="height:30px;padding:0 8px;border:0;background:transparent;font-size:12px;color:#5B5249">Save as note</button><button type="button" style="height:30px;padding:0 8px;border:0;background:transparent;font-size:12px;color:#5B5249">Insight</button></div>
+    </div>
+    <div style="padding:10px 14px 18px 14px;display:flex;flex-direction:column;gap:8px;border-top:1px solid rgba(43,38,34,.1)">
+      <div style="display:flex;gap:6px;overflow:hidden"><button type="button" style="height:30px;padding:0 10px;border:1px solid rgba(43,38,34,.2);border-radius:15px;background:transparent;font-size:12px;white-space:nowrap">ほかの言い方</button><button type="button" style="height:30px;padding:0 10px;border:1px solid rgba(43,38,34,.2);border-radius:15px;background:transparent;font-size:12px;white-space:nowrap">もう一つ例文</button><button type="button" style="height:30px;padding:0 10px;border:1px solid rgba(43,38,34,.2);border-radius:15px;background:transparent;font-size:12px;white-space:nowrap">この日記でクイズ</button></div>
+      <div style="display:flex;align-items:center;gap:8px;border:1px solid rgba(43,38,34,.2);border-radius:22px;padding:4px 4px 4px 12px;background:#F6F0E4"><span style="display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;border-radius:13px;background:rgba(47,74,107,.12);font-family:{{learnerFont}};font-size:13px;color:#2F4A6B">「高いでした」</span><label style="flex:1 1 0;display:flex"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Message the tutor</span><input type="text" placeholder="聞きたいこと…" style="flex:1 1 0;min-width:0;height:34px;border:0;background:transparent;font-size:14px;outline:none;color:#2B2622"></label><button type="button" aria-label="Send" style="width:34px;height:34px;border:0;border-radius:17px;background:#2B2622;display:flex;align-items:center;justify-content:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F6F0E4" stroke-width="2" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg></button></div>
+    </div>
+  </aside>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"learnerFont":{"editor":"enum","default":"Klee One","options":["Klee One","Zen Old Mincho"],"section":"Type"},"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const f = this.props.learnerFont ?? 'Klee One';
+    return { learnerFont: f === 'Zen Old Mincho' ? "'Zen Old Mincho', serif" : "'Klee One', cursive" };
+  }
+}
+</script>
+</body>
+</html>

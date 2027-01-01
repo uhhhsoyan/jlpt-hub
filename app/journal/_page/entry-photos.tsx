@@ -36,7 +36,7 @@ export function EntryPhotos({ paths, variant }: EntryPhotosProps) {
             <button
               type="button"
               onClick={() => setOpen(i)}
-              className={`block overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50 transition hover:opacity-90 dark:border-neutral-800 dark:bg-neutral-900 ${
+              className={`block overflow-hidden rounded-lg border border-ink/15 bg-paper-2 transition hover:opacity-90 ${
                 variant === "strip" ? "size-16" : "w-full"
               }`}
               aria-label={`Open page ${i + 1} of ${paths.length} full size`}

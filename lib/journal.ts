@@ -22,7 +22,6 @@ import {
   firstLine,
   groupByMonth,
   isOnFeed,
-  journalStats,
   likePattern,
   monthKey,
   RAIL_PAGE_SIZE,
@@ -34,7 +33,6 @@ import {
   type AnchoredPraise,
   type Anchored,
   type CorrectionCounts,
-  type JournalStats,
   type MonthGroup,
   type RailCursor,
 } from "@/lib/journal-core";
@@ -143,27 +141,6 @@ export async function saveTranscriptEdit(id: string, input: DraftInput): Promise
   return rows.length > 0;
 }
 
-/** Saves a typed draft's text and intent. False when the entry is gone, handwritten, or no longer a draft. */
-export async function saveDraft(id: string, input: DraftInput): Promise<boolean> {
-  const rows = await getDb()
-    .update(journalEntries)
-    .set({ originalText: input.text, intent: input.intent, updatedAt: new Date() })
-    // Typed only: a handwritten draft gets its text from the transcription, never from this form.
-    .where(and(eq(journalEntries.id, id), eq(journalEntries.status, "draft"), eq(journalEntries.medium, "typed")))
-    .returning({ id: journalEntries.id });
-  return rows.length > 0;
-}
-
-/** Stores his revision before the recheck runs, so a failed call never loses it. Hints status only. */
-export async function saveRevision(id: string, revisedText: string): Promise<boolean> {
-  const rows = await getDb()
-    .update(journalEntries)
-    .set({ revisedText, updatedAt: new Date() })
-    .where(and(eq(journalEntries.id, id), eq(journalEntries.status, "hints")))
-    .returning({ id: journalEntries.id });
-  return rows.length > 0;
-}
-
 export interface JournalEntryWithCorrections {
   entry: JournalEntryRow;
   corrections: JournalCorrectionRow[];
@@ -236,13 +213,6 @@ async function loadListEntries(where?: ReturnType<typeof and>): Promise<JournalL
     counts: countCorrections(byEntry.get(e.id) ?? []),
     createdAt: e.createdAt,
   }));
-}
-
-/** /journal: every entry newest first, plus the header strip. Group with groupByMonth. */
-export async function listJournal(now: Date = new Date()): Promise<{ entries: JournalListEntry[]; stats: JournalStats; today: string }> {
-  const entries = await loadListEntries();
-  const today = entryDateFor(now);
-  return { entries, stats: journalStats(entries, today), today };
 }
 
 /** Home feed rows: entries past draft dated within [from, to] (YYYY-MM-DD, inclusive). */
@@ -445,39 +415,6 @@ export async function createReviewedEntry(input: ReviewedEntryInput): Promise<st
   if (review.corrections.length === 0) await db.batch([entry]);
   else await db.batch([entry, db.insert(journalCorrections).values(correctionValues(id, review.corrections))]);
   return id;
-}
-
-/**
- * Ends the self-correction round: each open correction gets its outcome, the revision and its
- * notes are stored, and the entry moves to `revealed`, in one transaction.
- */
-export async function applyRecheck(
-  id: string,
-  revisedText: string,
-  outcomes: Map<string, "self-fixed" | "revealed">,
-  revisionNotes: RevisionNote[],
-): Promise<void> {
-  const db = getDb();
-  const now = new Date();
-  const fixedIds = [...outcomes].filter(([, o]) => o === "self-fixed").map(([cid]) => cid);
-  const revealRest = db
-    .update(journalCorrections)
-    .set({ outcome: "revealed", updatedAt: now })
-    .where(and(eq(journalCorrections.entryId, id), eq(journalCorrections.outcome, "open")));
-  const update = db
-    .update(journalEntries)
-    .set({ status: "revealed", revisedText, revisionNotes, updatedAt: now })
-    .where(eq(journalEntries.id, id));
-  if (fixedIds.length === 0) {
-    await db.batch([revealRest, update]);
-    return;
-  }
-  const markFixed = db
-    .update(journalCorrections)
-    .set({ outcome: "self-fixed", updatedAt: now })
-    .where(and(eq(journalCorrections.entryId, id), eq(journalCorrections.outcome, "open"), inArray(journalCorrections.id, fixedIds)));
-  // Order matters: the fixed ones first, then every correction still open becomes revealed.
-  await db.batch([markFixed, revealRest, update]);
 }
 
 /** "Just show me": every open correction revealed, no model call. */
