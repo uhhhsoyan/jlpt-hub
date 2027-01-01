@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { MarginSelfNote, TextSelection } from "@/lib/journal-core";
-import { MAX_NOTE_CHARS, MAX_QUESTION_CHARS } from "@/lib/journal-core";
-import { PAPER_LABEL, PAPER_LINK, PAPER_PRIMARY, PAPER_QUIET, PAPER_TEXTAREA, PaperError } from "../ui";
+import type { MarginResolvable, MarginSelfNote, MarginTutorNote } from "@/lib/journal-core";
+import { MAX_NOTE_CHARS } from "@/lib/journal-core";
+import { PAPER_LINK, PAPER_TEXTAREA, PaperError } from "../ui";
 import { noteLabel } from "./note-body";
-import { SelfDot } from "./glyphs";
+import { SelfDot, TutorDot } from "./glyphs";
 
 export type SelfBusy = "answer" | "resolve" | "save" | "insight" | null;
 
@@ -112,55 +112,26 @@ export function SelfNoteBody({ note, busy, error, insightSaved, autoFocus, size,
 }
 
 /**
- * "Ask" before the question exists: the selection as a quote and a field prefilled with
- * この部分について…; 聞く stores the question and asks the tutor.
+ * A tutor answer saved back to the page ("Save as note" in the tutor): the answer in mincho
+ * under the words it is about, "Open thread" to pick the conversation up again, and Resolve.
  */
-export function AskDraft({ selection, pending, error, size, onAsk, onCancel }: { selection: TextSelection; pending: boolean; error: string | null; size: "margin" | "sheet"; onAsk: (question: string) => void; onCancel: () => void }) {
-  const [q, setQ] = useState("この部分について…");
-  const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = field.current;
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    el.setSelectionRange(el.value.length, el.value.length);
-  }, []);
-  const ready = q.trim().replace(/…$/, "").trim() !== "この部分について" && q.trim().length > 0;
+export function TutorNoteBody({ note, busy, error, size, onResolve, onOpenThread }: { note: MarginTutorNote; busy: SelfBusy; error: string | null; size: "margin" | "sheet"; onResolve: (id: string, resolved: boolean) => void; onOpenThread: (threadId: string) => void }) {
+  const bodySize = size === "sheet" ? "text-[15px] leading-[1.8]" : "text-[13px] leading-[1.75]";
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (ready) onAsk(q);
-      }}
-      className="flex flex-col gap-2"
-    >
-      <Quote quote={selection.quote} />
-      <label className="flex flex-col gap-1">
-        <span className={PAPER_LABEL}>
-          <span lang="ja">質問</span> · your question
-        </span>
-        <textarea
-          ref={field}
-          lang="ja"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && ready) {
-              e.preventDefault();
-              onAsk(q);
-            }
-          }}
-          maxLength={MAX_QUESTION_CHARS}
-          rows={size === "sheet" ? 3 : 2}
-          disabled={pending}
-          className={`j-klee ${PAPER_TEXTAREA} min-h-[64px] resize-y p-2 text-[17px] leading-[1.6]`}
-        />
-      </label>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={pending || !ready} className={PAPER_PRIMARY}>
-          <span lang="ja">{pending ? "聞いています…" : "聞く"}</span>
-        </button>
-        <button type="button" onClick={onCancel} disabled={pending} className={PAPER_QUIET}>
-          Cancel
+    <div className="flex flex-col gap-2">
+      {note.quote && note.start === null && <p className="text-[11px] text-ink-soft">These words are no longer in the text.</p>}
+      {note.quote && <Quote quote={note.quote} />}
+      <p lang="ja" className={`j-mincho whitespace-pre-wrap text-ink ${bodySize}`}>
+        {note.body}
+      </p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
+        {note.threadId && (
+          <button type="button" onClick={() => onOpenThread(note.threadId as string)} className={`${PAPER_LINK} text-ai-ink`} title="Open the conversation this came from">
+            Open thread
+          </button>
+        )}
+        <button type="button" onClick={() => onResolve(note.id, true)} disabled={busy === "resolve"} className={PAPER_LINK} title="Resolve: out of the margin, kept under Resolved">
+          <span lang="ja">解決</span> · Resolve
         </button>
       </div>
       {error && (
@@ -168,12 +139,12 @@ export function AskDraft({ selection, pending, error, size, onAsk, onCancel }: {
           <p>{error}</p>
         </PaperError>
       )}
-    </form>
+    </div>
   );
 }
 
-/** "Resolved (n)": his resolved notes and questions, closed by default, each reopenable. */
-export function ResolvedList({ notes, busyId, onReopen }: { notes: MarginSelfNote[]; busyId: string | null; onReopen: (id: string) => void }) {
+/** "Resolved (n)": resolved notes, questions and tutor notes, closed by default, each reopenable. */
+export function ResolvedList({ notes, busyId, onReopen }: { notes: MarginResolvable[]; busyId: string | null; onReopen: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   if (notes.length === 0) return null;
   return (
@@ -186,15 +157,17 @@ export function ResolvedList({ notes, busyId, onReopen }: { notes: MarginSelfNot
           {notes.map((n) => (
             <li key={n.id} className="flex items-start gap-2 text-[12px] text-ink-soft">
               <span className="mt-[5px] flex opacity-60">
-                <SelfDot kind={n.kind} orphan={n.start === null} />
+                {n.kind === "tutor" ? <TutorDot orphan={n.start === null} /> : <SelfDot kind={n.kind} orphan={n.start === null} />}
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span lang="ja" className="truncate">
                   {noteLabel(n)}
                 </span>
-                <span lang="ja" className="j-klee truncate text-[12px]">
-                  「{n.quote}」
-                </span>
+                {n.quote && (
+                  <span lang="ja" className="j-klee truncate text-[12px]">
+                    「{n.quote}」
+                  </span>
+                )}
               </span>
               <button type="button" onClick={() => onReopen(n.id)} disabled={busyId === n.id} className={`${PAPER_LINK} shrink-0`}>
                 <span lang="ja">戻す</span> · Reopen

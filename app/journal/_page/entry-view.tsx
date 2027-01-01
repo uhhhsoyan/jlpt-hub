@@ -1,6 +1,8 @@
+import { listThreads } from "@/lib/chat";
 import { adjacentEntries, resurface, type JournalEntryPage } from "@/lib/journal";
 import { daysAgoLabel, pageDate, transcriptSegments } from "@/lib/journal-core";
 import { entryCardCounts, type EntryCardCounts } from "@/lib/output-cards";
+import type { ThreadSummary } from "@/lib/types";
 import { DateHeader, PageTopRow } from "./date-header";
 import { EntryFooter } from "./entry-footer";
 import { EntryKeys } from "./entry-keys";
@@ -16,6 +18,15 @@ async function loadCardCounts(entryId: string): Promise<EntryCardCounts | undefi
     return await entryCardCounts(entryId);
   } catch {
     return undefined;
+  }
+}
+
+/** The entry's tutor threads, newest first; a missing chat table (or any read error) just starts empty. */
+async function loadThreads(entryId: string): Promise<ThreadSummary[]> {
+  try {
+    return await listThreads({ contextKind: "journal_entry", contextId: entryId });
+  } catch {
+    return [];
   }
 }
 
@@ -54,6 +65,7 @@ export async function EntryView({ page, today }: { page: JournalEntryPage | null
           initialText={entry.originalText}
           initialIntent={entry.intent ?? ""}
           resurfaced={isToday ? await loadResurfaced(today) : null}
+          threads={await loadThreads(entry.id)}
         />
       </>
     );
@@ -85,10 +97,11 @@ export async function EntryView({ page, today }: { page: JournalEntryPage | null
     );
   }
 
+  const [cards, threads] = await Promise.all([loadCardCounts(entry.id), loadThreads(entry.id)]);
   return (
     <>
       {keys}
-      <ReadingPage key={entry.id} view={readingView(page)} isToday={isToday} cards={await loadCardCounts(entry.id)} />
+      <ReadingPage key={entry.id} view={readingView(page)} isToday={isToday} cards={cards} threads={threads} />
     </>
   );
 }

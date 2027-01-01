@@ -3,12 +3,17 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
-import { MAX_ENTRY_CHARS, MAX_INTENT_CHARS } from "@/lib/journal-core";
+import { MAX_ENTRY_CHARS, MAX_INTENT_CHARS, pageDate } from "@/lib/journal-core";
+import type { ThreadSummary } from "@/lib/types";
 import { autosaveDraft, ensureTodayEntry, requestReview } from "../actions";
 import { PAPER_INPUT, PAPER_LABEL, PAPER_PRIMARY, PAPER_QUIET, PaperError } from "../ui";
 import { DateHeader, PageTopRow } from "./date-header";
+import { EntryTutorPanel, useEntryTutor } from "./entry-tutor";
 import { LinesGlyph, PenGlyph } from "./glyphs";
 import type { ResurfaceView } from "./view";
+
+/** Page width (px) from which the tutor opens as a panel over the right edge rather than a bottom sheet. */
+const PANEL_PX = 736;
 
 /** Idle time before an autosave. */
 const AUTOSAVE_MS = 1500;
@@ -24,6 +29,8 @@ interface WritingPageProps {
   initialText: string;
   initialIntent: string;
   resurfaced: ResurfaceView | null;
+  /** The entry's tutor threads (none yet on a blank page). */
+  threads?: ThreadSummary[];
 }
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -32,9 +39,11 @@ type SaveState = "idle" | "saving" | "saved" | "error";
  * Writing mode (docs/plans/11-journal-v2.md, "The page"): the dated page and a textarea styled
  * as the page, autosaved (1.5 s idle, on blur, before the review), the intent line and the
  * `[english]` gap behind two toolbar buttons, and 先生に読んでもらう. The toolbar sticks to the
- * bottom of the screen, above the keyboard on a phone.
+ * bottom of the screen, above the keyboard on a phone. Once the entry has a row, a small 先生
+ * button opens the tutor with the entry as its context (a panel over the right edge, or the
+ * phone's sheet); the page itself stays as it is.
  */
-export function WritingPage({ id: initialId, entryDate, isToday, initialText, initialIntent, resurfaced }: WritingPageProps) {
+export function WritingPage({ id: initialId, entryDate, isToday, initialText, initialIntent, resurfaced, threads = [] }: WritingPageProps) {
   const router = useRouter();
   const [text, setText] = useState(initialText);
   const [intent, setIntent] = useState(initialIntent);
@@ -44,6 +53,12 @@ export function WritingPage({ id: initialId, entryDate, isToday, initialText, in
   const [reviewing, setReviewing] = useState(false);
   const [, startTransition] = useTransition();
   const area = useRef<HTMLTextAreaElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [entryId, setEntryId] = useState<string | null>(initialId);
+  const [panelWide, setPanelWide] = useState(false);
+  const tutor = useEntryTutor(threads);
+  const tutorFrameRef = useRef<HTMLDivElement>(null);
+  const tutorButtonRef = useRef<HTMLButtonElement>(null);
 
   const idRef = useRef<string | null>(initialId);
   const ensuring = useRef<Promise<string | null> | null>(null);
@@ -58,6 +73,7 @@ export function WritingPage({ id: initialId, entryDate, isToday, initialText, in
       ensuring.current = ensureTodayEntry().then((r) => {
         if (r.ok) {
           idRef.current = r.id;
+          setEntryId(r.id);
           return r.id;
         }
         ensuring.current = null;
@@ -110,6 +126,31 @@ export function WritingPage({ id: initialId, entryDate, isToday, initialText, in
       void flush();
     };
   }, [flush]);
+
+  // Which frame the tutor opens in follows the page's width.
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const read = () => setPanelWide(el.getBoundingClientRect().width >= PANEL_PX);
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Esc closes the tutor (after a popover inside it has taken its own Esc).
+  const { open: tutorOpen, close: closeTutor } = tutor;
+  useEffect(() => {
+    if (!tutorOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      const inTutor = !!tutorFrameRef.current?.contains(document.activeElement);
+      closeTutor();
+      if (inTutor) tutorButtonRef.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tutorOpen, closeTutor]);
 
   // The textarea grows with the text, so the page scrolls as one sheet of paper.
   useLayoutEffect(() => {
@@ -178,9 +219,9 @@ export function WritingPage({ id: initialId, entryDate, isToday, initialText, in
   const tooLong = text.length > MAX_ENTRY_CHARS;
 
   return (
-    <div className="flex min-h-[calc(100dvh-var(--app-topbar-h))] flex-col">
+    <div ref={root} className="flex min-h-[calc(100dvh-var(--app-topbar-h))] flex-col">
       <div className="px-6 @min-[46rem]/page:px-0">
-        <PageTopRow mode="writing" isToday={isToday} />
+        <PageTopRow mode="writing" isToday={isToday} tutor={entryId ? { open: tutor.open, onToggle: tutor.toggle } : undefined} tutorButtonRef={tutorButtonRef} />
         <DateHeader entryDate={entryDate} reading={reviewing} />
         {reviewing && (
           <p role="status" className="j-mincho j-fade mt-2.5 text-[13px] text-ink-soft">
@@ -282,6 +323,17 @@ export function WritingPage({ id: initialId, entryDate, isToday, initialText, in
           </button>
         </div>
       </div>
+
+      {entryId && (
+        <EntryTutorPanel
+          tutor={tutor}
+          frame={panelWide ? "overlay" : "sheet"}
+          entryId={entryId}
+          label={`${pageDate(entryDate).monthDay}の日記`}
+          threads={threads}
+          frameRef={tutorFrameRef}
+        />
+      )}
     </div>
   );
 }

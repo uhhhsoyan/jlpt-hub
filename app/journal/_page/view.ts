@@ -6,8 +6,9 @@ import {
   toMarginCorrection,
   toMarginPraise,
   toMarginSelfNote,
+  toMarginTutorNote,
   type MarginNote,
-  type MarginSelfNote,
+  type MarginResolvable,
   type MarkSegment,
   type MarkSpan,
 } from "@/lib/journal-core";
@@ -27,10 +28,10 @@ export interface ReadingView {
   intent: string | null;
   overall: string | null;
   segments: MarkSegment[];
-  /** Every open note in reading order: corrections, praise and his own notes and questions. */
+  /** Every open note in reading order: corrections, praise, his own notes and questions, the tutor's saved answers. */
   notes: MarginNote[];
-  /** His resolved notes and questions: out of the text and the margin, listed under "Resolved". */
-  resolved: MarginSelfNote[];
+  /** Resolved notes, questions and tutor notes: out of the text and the margin, listed under "Resolved". */
+  resolved: MarginResolvable[];
   counts: { shu: number; hanamaru: number; fixed: number };
   natural: { text: string; reading: string | null; gloss: string | null; notes: string | null } | null;
   revisionNotes: RevisionNote[];
@@ -52,7 +53,10 @@ export function readingView(page: JournalEntryPage): ReadingView {
           toMarginPraise(text, { id: `legacy-${i}`, quote: u.quote, prefix: "", suffix: "", start: null, end: null, body: u.note, tags: u.tags }),
         );
   const selfRows = rows.filter((n): n is typeof n & { kind: "note" | "question" } => n.kind === "note" || n.kind === "question");
-  const self = selfRows.map((n) => toMarginSelfNote(text, n));
+  const self: MarginResolvable[] = [
+    ...selfRows.map((n) => toMarginSelfNote(text, n)),
+    ...rows.filter((n) => n.kind === "tutor").map((n) => toMarginTutorNote(text, n)),
+  ];
   const notes = orderMarginNotes([...corrections2, ...praise, ...self.filter((n) => !n.resolved)]);
   // Dismissed corrections keep their margin entry (collapsed, with an undo) but lose the mark in the text.
   const spans: MarkSpan[] = [
@@ -72,7 +76,7 @@ export function readingView(page: JournalEntryPage): ReadingView {
     overall: entry.overall,
     segments: markSegments(text, spans),
     notes,
-    resolved: orderMarginNotes(self.filter((n) => n.resolved)) as MarginSelfNote[],
+    resolved: orderMarginNotes(self.filter((n) => n.resolved)) as MarginResolvable[],
     counts: pageCounts(corrections, praise.length),
     // The natural version holds every fix, so it stays on the server until the whole entry is revealed.
     natural:

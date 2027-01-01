@@ -7,7 +7,8 @@ the right panel, the phone sheet and the `/chat` page (`variant`).
 
 ## Mounting it on a journal entry
 
-That's a one-file change in the entry page's client component. On the server, read the entry's threads:
+Done in `app/journal/_page/entry-tutor.tsx` (state and frames) and `reading-page.tsx` /
+`writing-page.tsx` (the mounts). The recipe, for another page: On the server, read the entry's threads:
 
 ```ts
 import { listThreads } from "@/lib/chat";
@@ -39,6 +40,13 @@ import { TutorPanel } from "@/app/_tutor/tutor-panel";
   this context on its first message.
 - "Ask" from the selection toolbar (phase B): set the selection and open the panel. To start
   a fresh thread for the question, pass `activeThreadId={null}`.
+- `about` (optional): a hidden line sent with the next message beside the selection, e.g. which
+  margin note the panel was opened from. It is stored as a `[Hub: about] …` paragraph that
+  `parseUserText` strips, so the panel never shows it; cleared with `onClearSelection`.
+- `onSaveNote` (optional, entry threads): adds "Save as note" beside "Save as insight". It gets
+  `{ threadId, body, selection }`, where `selection` is the nearest selection before the answer.
+- `sheetFrame` (optional): `{ left, width }` for the sheet when the page column is narrower than
+  the viewport.
 - `onActiveThreadChange` and `onThreadsChange` are optional. Use them if the page shows the
   entry's threads anywhere else.
 - In the `sheet` variant the panel positions itself (`fixed`, bottom, about 40% of the visual

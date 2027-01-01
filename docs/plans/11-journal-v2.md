@@ -8,6 +8,7 @@ page are one experience.
 
 Phase C, part 1 (2026-12-31, in review): `feat/tutor-core` (chat tables, the streaming route, the in-process MCP tools, receipts) and `feat/tutor-ui` (the reusable tutor panel, `/chat`); mounting the panel on the entry page and the "Ask" hookup follow once phase B merges.
 Phase B (highlight and ask, one-shot answers) built on `feat/journal-v2-highlight`; needs `db:push` (`journal_notes.answer`).
+Phase C, part 2 (`feat/tutor-on-page`, on phase B): the tutor mounted beside the entry page; Ask and 聞く open it (the one-shot answer path is kept for existing `question` rows but has no entry point); "Save as note" stores a `journal_notes` row with kind and author `tutor`.
 
 ## Why
 
@@ -244,7 +245,7 @@ One concept replaces "corrections list": a **margin note**, anchored to a span.
 - **Streaming**: a route handler streams text deltas and tool state events; the UI renders
   text as it arrives and tool receipts in order. `maxDuration` 300. Model `claude-opus-5-5`,
   effort `medium` for chat (high is for `review`/`recheck`).
-- **Save back**: any answer has "save as note" (a `journal_notes` row kind `note`, author
+- **Save back**: any answer has "save as note" (a `journal_notes` row kind `tutor`, author
   `tutor`, anchored to the thread's selection if any) and "log as insight" (the existing
   tool). This is how chat leaves something durable.
 

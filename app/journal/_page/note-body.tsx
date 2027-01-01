@@ -2,7 +2,7 @@
 
 import { isSelfNote, type MarginCorrection, type MarginNote, type MarginPraise } from "@/lib/journal-core";
 import { PAPER_INPUT, PAPER_LABEL, PAPER_LINK, PAPER_PRIMARY, PAPER_QUIET, PaperError } from "../ui";
-import { ChatGlyph, MarkDot, SelfDot } from "./glyphs";
+import { ChatGlyph, MarkDot, SelfDot, TutorDot } from "./glyphs";
 import { MakeCard } from "./make-card";
 
 export type NoteBusy = "check" | "reveal" | "dismiss" | "queue" | null;
@@ -14,6 +14,8 @@ export interface NoteActions {
   onReveal: (id: string) => void;
   onDismiss: (id: string, dismissed: boolean) => void;
   onQueue: (id: string) => void;
+  /** 聞く: open the tutor about this note (its quote as the chip, the note named in a hidden line). */
+  onAskTutor: (id: string) => void;
 }
 
 interface NoteBodyProps extends NoteActions {
@@ -39,6 +41,7 @@ const firstLineOf = (s: string) => s.split("\n")[0].trim();
 /** What a collapsed note says: glyph and category, or 花丸 · the words. */
 export function noteLabel(note: MarginNote): string {
   if (note.kind === "praise") return `花丸 · ${note.quote}`;
+  if (note.kind === "tutor") return `先生 · ${firstLineOf(note.body)}`;
   if (isSelfNote(note)) return `${note.kind === "note" ? "メモ" : "あなたの質問"} · ${firstLineOf(note.body) || note.quote}`;
   if (note.outcome === "dismissed") return `間違いじゃない · ${note.quote}`;
   if (note.outcome === "self-fixed") return `${note.categoryLabel} · 直せた ✓`;
@@ -48,6 +51,7 @@ export function noteLabel(note: MarginNote): string {
 /** The category line above an expanded note. */
 export function noteHeading(note: MarginNote): string {
   if (note.kind === "praise") return "花丸";
+  if (note.kind === "tutor") return note.start === null ? "先生より · from the tutor" : "先生 · from the tutor";
   if (isSelfNote(note)) {
     const head = note.kind === "note" ? "メモ · your note" : "あなたの質問";
     return note.start === null ? `${head} · unanchored` : head;
@@ -58,23 +62,30 @@ export function noteHeading(note: MarginNote): string {
 /** The note's colour family: vermilion corrections, moss praise, indigo for his own, soft for set-aside. */
 export function noteTone(note: MarginNote): "shu" | "moss" | "ai" | "soft" {
   if (note.kind === "praise") return "moss";
-  if (isSelfNote(note)) return "ai";
+  if (isSelfNote(note) || note.kind === "tutor") return "ai";
   return note.outcome === "dismissed" ? "soft" : "shu";
 }
 
 export function NoteGlyph({ note }: { note: MarginNote }) {
   if (note.kind === "praise") return <MarkDot kind="praise" />;
+  if (note.kind === "tutor") return <TutorDot orphan={note.start === null} />;
   if (isSelfNote(note)) return <SelfDot kind={note.kind} orphan={note.start === null} />;
   if (note.outcome === "dismissed") return <MarkDot kind="dismissed" />;
   return <MarkDot kind={note.severity} settled={note.outcome !== "open"} />;
 }
 
-/** 聞く opens the tutor in phase C; here it is in place but off. */
-function AskLink() {
+/** 聞く: opens the tutor beside the page with this note's words as the chip. */
+function AskLink({ onAsk }: { onAsk: () => void }) {
   return (
-    <button type="button" disabled title="Ask the tutor about this: comes with the tutor (phase C)" className="inline-flex items-center gap-1 text-[12px] text-ai-ink opacity-55">
+    <button
+      type="button"
+      onClick={onAsk}
+      title="Ask the tutor about this"
+      className="inline-flex min-h-8 items-center gap-1 rounded text-[12px] text-ai-ink hover:underline focus-visible:outline-2 focus-visible:outline-ai-ink"
+    >
       <ChatGlyph size={14} />
       <span lang="ja">聞く</span>
+      <span className="sr-only"> · ask the tutor about this</span>
     </button>
   );
 }
@@ -97,13 +108,16 @@ export function NoteBody(props: NoteBodyProps) {
         </p>
         {note.body && <p className={`j-mincho text-ink ${hintSize}`}>{note.body}</p>}
         <Tags tags={note.tags} />
+        <div className="flex pt-0.5">
+          <AskLink onAsk={() => props.onAskTutor(note.id)} />
+        </div>
       </div>
     );
   }
   return note.outcome === "open" ? <HintState {...props} note={note} /> : <SettledState {...props} note={note} />;
 }
 
-function HintState({ note, attempt, busy, error, readOnly, size, onAttempt, onSaveAttempt, onCheck, onReveal }: NoteBodyProps & { note: MarginCorrection }) {
+function HintState({ note, attempt, busy, error, readOnly, size, onAttempt, onSaveAttempt, onCheck, onReveal, onAskTutor }: NoteBodyProps & { note: MarginCorrection }) {
   const working = busy === "check" || busy === "reveal";
   return (
     <div className="flex flex-col gap-3">
@@ -138,7 +152,7 @@ function HintState({ note, attempt, busy, error, readOnly, size, onAttempt, onSa
               <span lang="ja">答えを見る</span>
             </button>
             <span className="flex-1" />
-            <AskLink />
+            <AskLink onAsk={() => onAskTutor(note.id)} />
           </div>
         </>
       )}
@@ -151,7 +165,7 @@ function HintState({ note, attempt, busy, error, readOnly, size, onAttempt, onSa
   );
 }
 
-function SettledState({ note, entryId, busy, error, readOnly, cardsOpen, cardsSaved, queued, size, onDismiss, onQueue }: NoteBodyProps & { note: MarginCorrection }) {
+function SettledState({ note, entryId, busy, error, readOnly, cardsOpen, cardsSaved, queued, size, onDismiss, onQueue, onAskTutor }: NoteBodyProps & { note: MarginCorrection }) {
   const r = note.reveal;
   const dismissed = note.outcome === "dismissed";
   if (!r) return null;
@@ -180,7 +194,7 @@ function SettledState({ note, entryId, busy, error, readOnly, cardsOpen, cardsSa
       <p className="text-[11px] text-ink-soft">Hint was: {note.hint}</p>
       <Tags tags={r.tags} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
-        <AskLink />
+        <AskLink onAsk={() => onAskTutor(note.id)} />
         {!dismissed && <MakeCard entryId={entryId} correctionId={note.id} saved={cardsSaved} enabled={cardsOpen} />}
         {r.queueable && !dismissed && !readOnly && (
           <button type="button" onClick={() => onQueue(note.id)} disabled={busy === "queue" || queued !== null} className={PAPER_LINK}>
