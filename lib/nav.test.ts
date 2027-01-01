@@ -22,12 +22,14 @@ test("a destination matches itself and its nested routes", () => {
   assert.equal(activeLabel("/insights"), "Insights");
 });
 
-test("Journal, then Insights, sit right after Home in the Daily group", () => {
+test("Journal, the Tutor, then Insights sit right after Home in the Daily group", () => {
   const daily = NAV_SECTIONS.find((s) => s.label === "Daily");
   assert.deepEqual(
-    daily?.items.slice(0, 3).map((i) => i.href),
-    ["/", "/journal", "/insights"],
+    daily?.items.slice(0, 4).map((i) => i.href),
+    ["/", "/journal", "/chat", "/insights"],
   );
+  assert.equal(activeLabel("/chat"), "Tutor");
+  assert.equal(isNavHrefActive("/chatter", "/chat"), false);
   assert.equal(activeLabel("/journal"), "Journal");
   assert.equal(activeLabel("/journal/new"), "Journal");
   assert.equal(isNavHrefActive("/journalx", "/journal"), false);

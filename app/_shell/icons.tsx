@@ -38,6 +38,13 @@ const NAV_PATHS: Record<NavIconName, ReactNode> = {
       <path d="m19.5 9.5 1.2 1.2-5.4 5.4-1.8.6.6-1.8 5.4-5.4Z" />
     </>
   ),
+  // A speech bubble with a brush stroke in it: the tutor.
+  chat: (
+    <>
+      <path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5Z" />
+      <path d="M8.5 9.5c2-.6 4.5-.6 7 0M9.5 13c1.5-.3 3.2-.3 5 0" />
+    </>
+  ),
   insights: (
     <>
       <path d="M9 18h6M10 21h4" />
