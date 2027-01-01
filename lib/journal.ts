@@ -652,6 +652,47 @@ export async function getNote(noteId: string): Promise<JournalNoteRow | null> {
   return row ?? null;
 }
 
+// ---- His own notes and questions (phase B) -----------------------------------------------------------
+
+export interface SelfNoteInput {
+  kind: "note" | "question";
+  quote: string;
+  prefix: string;
+  suffix: string;
+  start: number;
+  end: number;
+  body: string;
+}
+
+/** A note or question of his on a span of the entry (author `self`). Returns the new id. */
+export async function addSelfNote(entryId: string, input: SelfNoteInput): Promise<string> {
+  const [row] = await getDb()
+    .insert(journalNotes)
+    .values({ entryId, author: "self", ...input })
+    .returning({ id: journalNotes.id });
+  return row.id;
+}
+
+/** His note's text (autosaved on blur). Only his own `note` rows change; the entry id, or null. */
+export async function setNoteBody(noteId: string, body: string): Promise<string | null> {
+  const [row] = await getDb()
+    .update(journalNotes)
+    .set({ body, updatedAt: new Date() })
+    .where(and(eq(journalNotes.id, noteId), eq(journalNotes.kind, "note"), eq(journalNotes.author, "self")))
+    .returning({ entryId: journalNotes.entryId });
+  return row?.entryId ?? null;
+}
+
+/** The tutor's one-shot answer to a `question`. The entry id, or null when it is not a question. */
+export async function setNoteAnswer(noteId: string, answer: string): Promise<string | null> {
+  const [row] = await getDb()
+    .update(journalNotes)
+    .set({ answer, updatedAt: new Date() })
+    .where(and(eq(journalNotes.id, noteId), eq(journalNotes.kind, "question")))
+    .returning({ entryId: journalNotes.entryId });
+  return row?.entryId ?? null;
+}
+
 // ---- The rail --------------------------------------------------------------------------------------
 
 export interface RailEntry {

@@ -7,6 +7,7 @@ was plan 11's whole scope before; it is now one part of this plan because the ch
 page are one experience.
 
 Phase C, part 1 (2026-12-31, in review): `feat/tutor-core` (chat tables, the streaming route, the in-process MCP tools, receipts) and `feat/tutor-ui` (the reusable tutor panel, `/chat`); mounting the panel on the entry page and the "Ask" hookup follow once phase B merges.
+Phase B (highlight and ask, one-shot answers) built on `feat/journal-v2-highlight`; needs `db:push` (`journal_notes.answer`).
 
 ## Why
 

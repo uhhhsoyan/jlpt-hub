@@ -3,7 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { requireActionSession } from "@/lib/auth";
 import { DEFAULT_MODEL } from "@/lib/models";
+import { logInsight } from "@/lib/ledger";
+import { cleanCardFields } from "@/lib/output-cards-core";
+import { createOutputCard } from "@/lib/output-cards";
 import {
+  addSelfNote,
   applyChecks,
   autosaveDraft as storeAutosave,
   closeEntry,
@@ -12,6 +16,7 @@ import {
   ensureTodayDraft,
   getCorrection,
   getEntry,
+  getEntryPage,
   getEntryRow,
   getNote,
   listRail,
@@ -21,6 +26,8 @@ import {
   saveAttempt,
   saveTranscriptEdit,
   setCorrectionOutcome,
+  setNoteAnswer,
+  setNoteBody,
   setNoteResolved,
   storeReview,
   storeTranscript,
@@ -30,6 +37,7 @@ import {
   type RailPage,
 } from "@/lib/journal";
 import {
+  anchorAt,
   applyAttempts,
   assertTransition,
   canDismissCorrection,
@@ -37,21 +45,29 @@ import {
   canWorkOnCorrection,
   circledWords,
   cleanAttempt,
+  cleanNoteText,
+  cleanSelection,
   cleanSearch,
   decodeRailCursor,
   isConfidence,
   isQueueable,
   isUnchangedAttempt,
+  isWordSelection,
   MAX_ATTEMPT_CHARS,
   MAX_ENTRY_CHARS,
   MAX_INTENT_CHARS,
+  MAX_NOTE_CHARS,
+  MAX_QUESTION_CHARS,
   parseMonthKey,
   prepareCorrections,
   preparePraise,
   recheckOutcomes,
+  resolveNoteAnchor,
+  selectionSentence,
+  type TextSelection,
 } from "@/lib/journal-core";
-import type { CorrectionConfidence } from "@/lib/types";
-import { recheck, review, reviewPromptVersion, transcribe, type ReviewOptions } from "@/lib/journal-feedback";
+import type { CorrectionConfidence, JournalStatus } from "@/lib/types";
+import { answerQuestion, recheck, review, reviewPromptVersion, transcribe, type ReviewOptions } from "@/lib/journal-feedback";
 import { loadImageAsBase64 } from "@/lib/image-fetch";
 import { resolveTags } from "@/lib/resolve-items";
 import { deleteStoredFiles } from "@/lib/storage";
@@ -505,6 +521,166 @@ export async function resolveNote(noteId: string, resolved = true): Promise<Acti
     if (!note) return { ok: false, error: "That note no longer exists." };
     const entryId = await setNoteResolved(noteId, resolved);
     if (entryId) revalidateEntry(entryId);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+// ==== Journal v2 (docs/plans/11-journal-v2.md, phase B): highlight and ask ==========================
+
+const READING: readonly JournalStatus[] = ["hints", "revealed", "closed"];
+
+/**
+ * The entry a selection belongs to, checked: it is in reading mode and the selection is
+ * exactly what the client says, a cleaned span of `original_text` (the 400 of the brief).
+ */
+async function selectionOn(entryId: unknown, raw: unknown): Promise<{ entry: NonNullable<Awaited<ReturnType<typeof getEntryRow>>>; sel: TextSelection } | string> {
+  if (!isId(entryId)) return "That entry doesn't exist.";
+  const r = (raw ?? {}) as Partial<TextSelection>;
+  if (typeof r.start !== "number" || typeof r.end !== "number" || typeof r.quote !== "string") return "Select some of the text first.";
+  const entry = await getEntryRow(entryId);
+  if (!entry) return "That entry no longer exists.";
+  if (!READING.includes(entry.status)) return "Notes open once the tutor has read the entry.";
+  const sel = cleanSelection(entry.originalText, r.start, r.end);
+  if (!sel || sel.start !== r.start || sel.end !== r.end || sel.quote !== r.quote) return "That selection doesn't match the entry's text. Reload the page and select it again.";
+  return { entry, sel };
+}
+
+export type NoteResult = { ok: true; id: string } | { ok: false; error: string };
+
+/**
+ * "Note" or "Ask" on a selection: a `note` (body may start empty; he types it in the margin)
+ * or a `question` (body = the question). Anchored here, from the offsets, with fresh context.
+ */
+export async function addJournalNote(entryId: string, selection: TextSelection, kind: "note" | "question", body = ""): Promise<NoteResult> {
+  await requireActionSession();
+  if (kind !== "note" && kind !== "question") return { ok: false, error: "Unknown note kind." };
+  const text = cleanNoteText(body);
+  const max = kind === "question" ? MAX_QUESTION_CHARS : MAX_NOTE_CHARS;
+  if (text.length > max) return { ok: false, error: `Keep it under ${max} characters.` };
+  if (kind === "question" && !text) return { ok: false, error: "Type your question first." };
+  try {
+    const found = await selectionOn(entryId, selection);
+    if (typeof found === "string") return { ok: false, error: found };
+    const anchor = anchorAt(found.entry.originalText, found.sel.start, found.sel.end);
+    if (!anchor) return { ok: false, error: "That selection doesn't match the entry's text." };
+    const id = await addSelfNote(found.entry.id, { kind, quote: found.sel.quote, ...anchor, body: text });
+    revalidateEntry(found.entry.id);
+    return { ok: true, id };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/** His note's text, autosaved on blur. */
+export async function updateJournalNote(noteId: string, body: string): Promise<ActionResult> {
+  await requireActionSession();
+  const text = cleanNoteText(body);
+  if (text.length > MAX_NOTE_CHARS) return { ok: false, error: `Keep a note under ${MAX_NOTE_CHARS} characters.` };
+  try {
+    const entryId = isId(noteId) ? await setNoteBody(noteId, text) : null;
+    if (!entryId) return { ok: false, error: "That note no longer exists." };
+    revalidateEntry(entryId);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+export type AnswerResult = { ok: true; answer: string } | { ok: false; error: string };
+
+/**
+ * The one-shot answer to a question note (phase C replaces it with a thread). Runs after the
+ * question is stored, so a failed call leaves the question on the page with a retry.
+ */
+export async function answerJournalQuestion(noteId: string): Promise<AnswerResult> {
+  await requireActionSession();
+  try {
+    const note = isId(noteId) ? await getNote(noteId) : null;
+    if (!note || note.kind !== "question") return { ok: false, error: "That question no longer exists." };
+    const page = await getEntryPage(note.entryId);
+    if (!page) return { ok: false, error: "That entry no longer exists." };
+    const { entry, corrections, notes } = page;
+    const text = entry.originalText;
+    const at = resolveNoteAnchor(text, note);
+    const answer = await answerQuestion({
+      entryDate: entry.entryDate,
+      status: entry.status,
+      text,
+      intent: entry.intent,
+      natural: entry.naturalText,
+      corrections: corrections.map((c) => ({ quote: c.quote, category: c.category, hint: c.hint, outcome: c.outcome, fix: c.fix, explanation: c.explanation })),
+      notes: notes.filter((n) => n.id !== note.id && n.resolvedAt === null).map((n) => ({ kind: n.kind, quote: n.quote, body: n.body })),
+      selection: { quote: note.quote, sentence: at ? selectionSentence(text, at.start, at.end).text : note.quote },
+      question: note.body,
+    });
+    await setNoteAnswer(note.id, answer);
+    revalidateEntry(note.entryId);
+    return { ok: true, answer };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/** "Save as insight" on an answered question: the question and answer as a `hub` insight (lib/ledger.ts logInsight). */
+export async function saveQuestionInsight(noteId: string): Promise<ActionResult> {
+  await requireActionSession();
+  try {
+    const note = isId(noteId) ? await getNote(noteId) : null;
+    if (!note || note.kind !== "question" || !note.answer) return { ok: false, error: "There is no answer to save yet." };
+    const entry = await getEntryRow(note.entryId);
+    await logInsight({
+      text: `Journal ${entry?.entryDate ?? ""} question on 「${note.quote}」: ${note.body}\n\n${note.answer}`,
+      tags: ["journal", "question"],
+      source: "hub",
+    });
+    revalidatePath("/insights");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/** "Queue word" on a selection: the selected text itself, no reading, its sentence as context. */
+export async function queueSelectedWord(entryId: string, selection: TextSelection): Promise<QueueWordResult> {
+  await requireActionSession();
+  try {
+    const found = await selectionOn(entryId, selection);
+    if (typeof found === "string") return { ok: false, error: found };
+    if (!isWordSelection(found.sel.quote)) return { ok: false, error: "Select a single word to queue it." };
+    const { entry, sel } = found;
+    const result = await queueVocab(
+      [{ text: sel.quote, reading: null, context: selectionSentence(entry.originalText, sel.start, sel.end).text }],
+      { at: new Date(), surface: "hub", label: `Journal ${entry.entryDate}`, entryId: entry.id },
+    );
+    const word = result.words[0];
+    if (!word) return { ok: false, error: "Nothing to queue." };
+    revalidatePath("/queue");
+    revalidatePath("/");
+    return { ok: true, text: word.text, created: word.created };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/**
+ * "Card" on a selection: an output card from the form he filled in, linked to the entry (no
+ * correction). Unlike a card from a correction this is allowed while notes are still hints:
+ * he chose the sentence, and nothing in it is a fix he has not seen.
+ */
+export async function saveSelectionCard(entryId: string, draft: { japanese?: string; reading?: string; promptEn?: string; hint?: string }): Promise<ActionResult> {
+  await requireActionSession();
+  const fields = cleanCardFields(draft ?? {});
+  if (typeof fields === "string") return { ok: false, error: fields };
+  try {
+    const entry = isId(entryId) ? await getEntryRow(entryId) : null;
+    if (!entry) return { ok: false, error: "That entry no longer exists." };
+    if (!READING.includes(entry.status)) return { ok: false, error: "Cards open once the tutor has read the entry." };
+    await createOutputCard({ ...fields, origin: "journal", entryId, correctionId: null });
+    revalidatePath(`/journal/${entryId}`);
+    revalidatePath("/journal/cards");
+    revalidatePath("/journal");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: humanize(e) };
