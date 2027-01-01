@@ -1,15 +1,29 @@
 import Link from "next/link";
 import { pageDate } from "@/lib/journal-core";
-import { CalendarGlyph, CameraGlyph, ChevronLeft, PenGlyph } from "./glyphs";
+import type { Ref } from "react";
+import { CalendarGlyph, CameraGlyph, ChatGlyph, ChevronLeft, PenGlyph } from "./glyphs";
 
 const ICON_LINK = "flex size-11 items-center justify-center rounded-full text-ink transition-colors hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-ai-ink";
 
 /**
  * The strip above the date. Phone (no rail): "Journal" and the archive + photo glyphs while
  * writing today, or a way back to the archive on any other page. With the rail showing, only
- * the glyphs that the rail does not already offer stay.
+ * the glyphs that the rail does not already offer stay. `tutor` adds the 先生 toggle for the
+ * tutor beside the page (phase C).
  */
-export function PageTopRow({ mode, isToday, counts }: { mode: "writing" | "reading"; isToday: boolean; counts?: string | null }) {
+export function PageTopRow({
+  mode,
+  isToday,
+  counts,
+  tutor,
+  tutorButtonRef,
+}: {
+  mode: "writing" | "reading";
+  isToday: boolean;
+  counts?: string | null;
+  tutor?: { open: boolean; onToggle: () => void };
+  tutorButtonRef?: Ref<HTMLButtonElement>;
+}) {
   return (
     <div className="flex h-11 items-center justify-between pt-1">
       {mode === "writing" && isToday ? (
@@ -34,6 +48,24 @@ export function PageTopRow({ mode, isToday, counts }: { mode: "writing" | "readi
           <Link href="/journal/new?mode=photo" aria-label="Add a photo of a handwritten page" title="Photo of a handwritten page" className={ICON_LINK}>
             <CameraGlyph />
           </Link>
+        )}
+        {tutor && (
+          <button
+            ref={tutorButtonRef}
+            type="button"
+            onClick={tutor.onToggle}
+            aria-expanded={tutor.open}
+            title={tutor.open ? "Close the tutor" : "Ask the tutor about this entry"}
+            className={`flex h-11 items-center gap-1.5 rounded-full px-3 text-[13px] transition-colors focus-visible:outline-2 focus-visible:outline-ai-ink ${
+              tutor.open ? "bg-ai-ink/12 text-ai-ink" : "text-ink hover:bg-paper-2"
+            }`}
+          >
+            <ChatGlyph size={18} />
+            <span lang="ja" className="j-mincho">
+              先生
+            </span>
+            <span className="sr-only"> · the tutor</span>
+          </button>
         )}
       </div>
     </div>

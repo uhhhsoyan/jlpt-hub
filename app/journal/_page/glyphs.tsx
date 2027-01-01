@@ -86,6 +86,18 @@ export const HanamaruGlyph = (p: GlyphProps) => (
   </Svg>
 );
 
+/** A saved tutor answer: a small bookmark, the same mark as "Save as note" in the tutor. */
+export const BookmarkGlyph = (p: GlyphProps) => (
+  <Svg {...p} strokeWidth={1.8}>
+    <path d="M6 4h12v17l-6-4-6 4z" />
+  </Svg>
+);
+
+/** A tutor note in the margin or the gutter: the bookmark in indigo, dashed when orphaned. */
+export function TutorDot({ orphan = false }: { orphan?: boolean }) {
+  return <BookmarkGlyph size={13} className={`shrink-0 text-ai-ink ${orphan ? "opacity-60" : ""}`} />;
+}
+
 /** His own note (a filled indigo dot), question (an indigo speech mark) or either one orphaned (a dashed ring). */
 export function SelfDot({ kind, orphan = false }: { kind: "note" | "question"; orphan?: boolean }) {
   if (orphan) return <span aria-hidden="true" className="inline-block size-2.5 shrink-0 rounded-full border-[1.5px] border-dashed border-ai-ink" />;

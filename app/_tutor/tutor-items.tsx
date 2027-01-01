@@ -255,7 +255,7 @@ export function SaveAsInsight({ text }: { text: string }) {
   }
   return (
     <form
-      className="flex flex-col gap-2 rounded-xl border border-ink/15 bg-paper p-2.5"
+      className="flex w-full flex-col gap-2 rounded-xl border border-ink/15 bg-paper p-2.5"
       onSubmit={async (e) => {
         e.preventDefault();
         setState("saving");
@@ -277,6 +277,83 @@ export function SaveAsInsight({ text }: { text: string }) {
         onChange={(e) => setDraft(e.target.value)}
         rows={4}
         className="w-full resize-y rounded-lg border border-ink/15 bg-paper-3 p-2 text-[14px] leading-relaxed text-ink outline-none focus:border-ai-ink/50"
+      />
+      {error && <p className="text-[12px] text-shu">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={() => setDraft(null)} className="h-8 rounded-full px-3 text-[13px] text-ink-soft hover:bg-paper-2 hover:text-ink">
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={state === "saving" || !draft.trim()}
+          className="h-8 rounded-full bg-ink px-3.5 text-[13px] text-paper hover:opacity-90 disabled:opacity-50"
+        >
+          {state === "saving" ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * "Save as note" (entry threads): the answer, editable first, saved as a margin note on the
+ * entry (anchored to the thread's selection when it has one). The page refreshes its margin.
+ */
+export function SaveAsNote({ text, onSave }: { text: string; onSave: (body: string) => Promise<{ ok: true } | { ok: false; error: string }> }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
+  const [error, setError] = useState<string | null>(null);
+
+  if (state === "saved") {
+    return (
+      <p className="flex h-9 items-center gap-1.5 px-1 text-[12px] text-moss">
+        <StateIcon state="done" />
+        Saved to the margin
+      </p>
+    );
+  }
+  if (draft === null) {
+    return (
+      <div className="flex">
+        <button
+          type="button"
+          onClick={() => setDraft(text.trim())}
+          aria-label="Save this answer as a margin note"
+          className="flex h-9 items-center gap-1.5 rounded-full px-2.5 text-[12px] text-ink-soft hover:bg-paper-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-ai-ink focus-visible:outline-none"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path d="M6 4h12v17l-6-4-6 4z" />
+          </svg>
+          Save as note
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="flex w-full flex-col gap-2 rounded-xl border border-ink/15 bg-paper p-2.5"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setState("saving");
+        setError(null);
+        const res = await onSave(draft).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }));
+        if (res.ok) setState("saved");
+        else {
+          setError(res.error);
+          setState("idle");
+        }
+      }}
+    >
+      <label className="text-[12px] text-ink-soft" htmlFor="tutor-note">
+        The margin note (edit it first if you like)
+      </label>
+      <textarea
+        id="tutor-note"
+        lang="ja"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        rows={5}
+        className="j-mincho w-full resize-y rounded-lg border border-ink/15 bg-paper-3 p-2 text-[14px] leading-relaxed text-ink outline-none focus:border-ai-ink/50"
       />
       {error && <p className="text-[12px] text-shu">{error}</p>}
       <div className="flex justify-end gap-2">

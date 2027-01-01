@@ -186,7 +186,7 @@ export function useTutor({ context, threads: initialThreads, activeThreadId, ini
   );
 
   const send = useCallback(
-    async (message: string, selection: ChatSelection | null) => {
+    async (message: string, selection: ChatSelection | null, about: string | null = null) => {
       const text = message.trim();
       if (!text || busy) return;
       setItems((current) => [...current, { kind: "user", id: `${LIVE_PREFIX}u${current.length}`, text, selection }]);
@@ -195,6 +195,7 @@ export function useTutor({ context, threads: initialThreads, activeThreadId, ini
         message: text,
         context: threadRef.current || !context ? undefined : { kind: context.kind, id: context.id },
         selection: selection ?? undefined,
+        about: about ?? undefined,
       });
     },
     [busy, context, stream],

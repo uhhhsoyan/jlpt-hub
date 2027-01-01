@@ -673,6 +673,26 @@ export async function addSelfNote(entryId: string, input: SelfNoteInput): Promis
   return row.id;
 }
 
+export interface TutorNoteInput {
+  /** Empty with null offsets when the answer is saved without a selection (unanchored). */
+  quote: string;
+  prefix: string;
+  suffix: string;
+  start: number | null;
+  end: number | null;
+  body: string;
+  threadId: string;
+}
+
+/** An answer saved back from the tutor ("Save as note", phase C): kind and author `tutor`. Returns the new id. */
+export async function addTutorNote(entryId: string, input: TutorNoteInput): Promise<string> {
+  const [row] = await getDb()
+    .insert(journalNotes)
+    .values({ entryId, kind: "tutor", author: "tutor", ...input })
+    .returning({ id: journalNotes.id });
+  return row.id;
+}
+
 /** His note's text (autosaved on blur). Only his own `note` rows change; the entry id, or null. */
 export async function setNoteBody(noteId: string, body: string): Promise<string | null> {
   const [row] = await getDb()

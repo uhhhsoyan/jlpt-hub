@@ -115,6 +115,20 @@ export function presetsFor(hasContext: boolean, selection: ChatSelection | null)
   return ["今週の弱点は？", "クイズして", "単語キューに何がある？"];
 }
 
+/**
+ * The selection a saved answer anchors to ("Save as note"): the nearest learner message before
+ * it that carried one, so a thread opened from a selection anchors there and a later question
+ * on another span anchors to that span. Null when no message before it had a selection.
+ */
+export function selectionBefore(items: ViewItem[], itemId: string): ChatSelection | null {
+  const at = items.findIndex((i) => i.id === itemId);
+  for (let i = (at === -1 ? items.length : at) - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === "user" && it.selection) return it.selection;
+  }
+  return null;
+}
+
 /** The editable text "Save as insight" starts from: the answer, trimmed and clipped. */
 export function insightDraft(text: string, max = 600): string {
   const flat = text.trim();

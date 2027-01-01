@@ -1197,7 +1197,26 @@ export interface MarginSelfNote {
   resolved: boolean;
 }
 
-export type MarginNote = MarginCorrection | MarginPraise | MarginSelfNote;
+/**
+ * An answer saved back from the tutor ("Save as note", phase C): author `tutor`, anchored to
+ * the thread's selection when there was one, else unanchored (start/end null) and listed at
+ * the end of the margin under "From the tutor". `threadId` opens the thread it came from.
+ */
+export interface MarginTutorNote {
+  kind: "tutor";
+  id: string;
+  quote: string;
+  start: number | null;
+  end: number | null;
+  body: string;
+  threadId: string | null;
+  resolved: boolean;
+}
+
+export type MarginNote = MarginCorrection | MarginPraise | MarginSelfNote | MarginTutorNote;
+
+/** A note that resolves rather than settles: his own, or one saved from the tutor. */
+export type MarginResolvable = MarginSelfNote | MarginTutorNote;
 
 /** His own note or question (the discriminant is itself a union, so `kind ===` checks alone do not narrow). */
 export function isSelfNote(n: MarginNote): n is MarginSelfNote {
@@ -1274,10 +1293,19 @@ export function toMarginSelfNote(
   return { kind: n.kind, id: n.id, quote: n.quote, start: at?.start ?? null, end: at?.end ?? null, body: n.body, answer: n.answer, resolved: n.resolvedAt !== null };
 }
 
-/** Reading order: by where the span starts (orphans last); on a tie corrections, then praise, then his own notes. */
+/** A tutor note as the page gets it; a quote-less note (saved without a selection) is unanchored. */
+export function toMarginTutorNote(
+  text: string,
+  n: { id: string; quote: string; prefix: string; suffix: string; start: number | null; end: number | null; body: string; threadId: string | null; resolvedAt: Date | null },
+): MarginTutorNote {
+  const at = n.quote ? resolveNoteAnchor(text, n) : null;
+  return { kind: "tutor", id: n.id, quote: n.quote, start: at?.start ?? null, end: at?.end ?? null, body: n.body, threadId: n.threadId, resolved: n.resolvedAt !== null };
+}
+
+/** Reading order: by where the span starts (orphans last); on a tie corrections, then praise, his own notes, the tutor's. */
 export function orderMarginNotes(notes: MarginNote[]): MarginNote[] {
   const key = (n: MarginNote) => (n.start === null ? Number.MAX_SAFE_INTEGER : n.start);
-  const kind = { correction: 0, praise: 1, note: 2, question: 2 } as const;
+  const kind = { correction: 0, praise: 1, note: 2, question: 2, tutor: 3 } as const;
   return [...notes].sort((a, b) => key(a) - key(b) || kind[a.kind] - kind[b.kind]);
 }
 
@@ -1466,4 +1494,30 @@ export function questionUserMessage(c: QuestionContext): string {
   lines.push("", "<selection>", `quote: ${c.selection.quote}`, `sentence: ${c.selection.sentence}`, "</selection>");
   lines.push("", "<question>", c.question.trim(), "</question>");
   return lines.join("\n");
+}
+
+// ==== Journal v2 (docs/plans/11-journal-v2.md, phase C): the tutor beside the page ==============
+
+/** Longest tutor answer saved back as a margin note. */
+export const MAX_TUTOR_NOTE_CHARS = 4000;
+
+/**
+ * The hidden line sent with the first message when the tutor is opened from a margin note
+ * (聞く): which note it is, so the tutor builds on it instead of explaining it from scratch.
+ * The fix is named only once the page itself shows it (revealed or self-fixed); an open
+ * correction gives its hint, and the tutor is told the fix is not revealed yet.
+ */
+export function tutorAboutLine(note: MarginCorrection | MarginPraise): string {
+  if (note.kind === "praise") {
+    return `The learner opened the tutor from the 花丸 (praise) on 「${note.quote}」${note.body ? `: ${note.body}` : "."}`;
+  }
+  const head = `The learner opened the tutor from the correction on 「${note.quote}」 (chars ${note.start}–${note.end}), category ${note.category} (${note.categoryLabel}), ${note.severity}`;
+  if (note.outcome === "open") {
+    const tried = note.attempt && note.attempt !== note.quote ? ` Their current try: 「${note.attempt}」.` : "";
+    return `${head}. The fix is not revealed yet; the hint they see: ${note.hint}.${tried}`;
+  }
+  if (note.outcome === "dismissed") return `${head}. They set it aside as not a mistake.`;
+  const fix = note.reveal ? (note.reveal.fix === "" ? "(delete it)" : `「${note.reveal.fix}」`) : "(not shown)";
+  const tried = note.attempt !== null ? ` Their try was 「${note.attempt || "(deleted)"}」${note.outcome === "self-fixed" ? ", which fixed it" : ""}.` : "";
+  return `${head}. Revealed: the fix is ${fix}.${tried}`;
 }

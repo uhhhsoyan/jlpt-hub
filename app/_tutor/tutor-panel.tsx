@@ -2,9 +2,9 @@
 
 import "./tutor.css";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { presetsFor } from "@/lib/chat-view";
+import { presetsFor, selectionBefore } from "@/lib/chat-view";
 import type { ChatSelection, ThreadSummary } from "@/lib/types";
-import { ApprovalCard, LearnerBubble, SaveAsInsight, ToolCard, TutorText } from "./tutor-items";
+import { ApprovalCard, LearnerBubble, SaveAsInsight, SaveAsNote, ToolCard, TutorText } from "./tutor-items";
 import type { TutorPanelProps } from "./types";
 import { useTutor } from "./use-tutor";
 
@@ -17,7 +17,7 @@ const PIN_SLACK_PX = 64;
  * and `page` (fills /chat). See app/_tutor/README.md for mounting it on an entry.
  */
 export function TutorPanel(props: TutorPanelProps) {
-  const { context, selection = null, onClearSelection, variant, onBack, onClose, showSwitcher = true } = props;
+  const { context, selection = null, about = null, onClearSelection, variant, onBack, onClose, showSwitcher = true, onSaveNote, sheetFrame } = props;
   const tutor = useTutor(props);
   const [draft, setDraft] = useState("");
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -44,8 +44,8 @@ export function TutorPanel(props: TutorPanelProps) {
     if (!text.trim() || tutor.busy) return;
     pinnedRef.current = true;
     setDraft("");
-    void tutor.send(text, snapshot);
-    if (snapshot) onClearSelection?.();
+    void tutor.send(text, snapshot, about);
+    if (snapshot || about) onClearSelection?.();
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -100,7 +100,18 @@ export function TutorPanel(props: TutorPanelProps) {
             return (
               <div key={item.id} className="flex max-w-[94%] flex-col gap-1.5">
                 <TutorText text={item.text} live={item.id === liveId} />
-                {item.endOfReply && !tutor.busy && <SaveAsInsight text={item.text} />}
+                {item.endOfReply && !tutor.busy && (
+                  <div className="flex flex-wrap gap-1">
+                    {onSaveNote && context?.kind === "journal_entry" && tutor.threadId && (
+                      <SaveAsNote
+                        key={`${tutor.threadId}:${item.id}`}
+                        text={item.text}
+                        onSave={(body) => onSaveNote({ threadId: tutor.threadId as string, body, selection: selectionBefore(tutor.items, item.id) })}
+                      />
+                    )}
+                    <SaveAsInsight text={item.text} />
+                  </div>
+                )}
               </div>
             );
           }
@@ -200,7 +211,7 @@ export function TutorPanel(props: TutorPanelProps) {
     </>
   );
 
-  if (variant === "sheet") return <Sheet onClose={onClose}>{body}</Sheet>;
+  if (variant === "sheet") return <Sheet onClose={onClose} frame={sheetFrame ?? null}>{body}</Sheet>;
   return (
     <section aria-label="Tutor" className={`flex h-full min-h-0 flex-col ${variant === "panel" ? "bg-paper-3" : "bg-paper"} text-ink`}>
       {body}
@@ -408,7 +419,7 @@ function MenuButton({ children, onClick, current, danger }: { children: ReactNod
  * height. It follows `visualViewport`, so when the iOS keyboard opens the sheet sits on top of
  * it instead of behind it.
  */
-function Sheet({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
+function Sheet({ children, onClose, frame }: { children: ReactNode; onClose?: () => void; frame: { left: number; width: number } | null }) {
   const [full, setFull] = useState(false);
   const [viewport, setViewport] = useState<{ height: number; bottom: number } | null>(null);
   const dragFrom = useRef<number | null>(null);
@@ -430,6 +441,7 @@ function Sheet({ children, onClose }: { children: ReactNode; onClose?: () => voi
   const keyboardOpen = (viewport?.bottom ?? 0) > 80;
   const available = viewport?.height ?? null;
   const style: CSSProperties = {
+    ...(frame ? { left: frame.left, width: frame.width } : {}),
     bottom: viewport?.bottom ?? 0,
     height: full || keyboardOpen ? (available ? `${Math.round(available * 0.92)}px` : "92dvh") : available ? `${Math.round(available * 0.42)}px` : "42dvh",
   };

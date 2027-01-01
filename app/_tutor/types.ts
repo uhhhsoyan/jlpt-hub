@@ -15,6 +15,11 @@ export interface TutorPanelProps {
   /** The learner's selection in the attached text, shown as a chip above the composer. */
   selection?: ChatSelection | null;
   onClearSelection?: () => void;
+  /**
+   * A hidden line sent with the next message beside the selection (the margin note the panel
+   * was opened from). Never shown; cleared with the selection (onClearSelection) once sent.
+   */
+  about?: string | null;
   /** The threads the switcher lists (an entry's, or all of them on /chat). */
   threads: ThreadSummary[];
   /** The thread to open; null or absent starts a new one. Changing it switches threads. */
@@ -32,6 +37,19 @@ export interface TutorPanelProps {
   onClose?: () => void;
   /** The thread switcher in the header; off where the page lists threads itself. */
   showSwitcher?: boolean;
+  /**
+   * "Save as note" beside "Save as insight" on each answer (entry threads): stores the edited
+   * text as a margin note. `selection` is the nearest selection before the answer, or null.
+   */
+  onSaveNote?: (note: SaveNoteInput) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** The sheet's horizontal frame (left and width in px), when the page column is not the whole viewport. */
+  sheetFrame?: { left: number; width: number } | null;
+}
+
+export interface SaveNoteInput {
+  threadId: string;
+  body: string;
+  selection: ChatSelection | null;
 }
 
 export type { ChatSelection, ThreadSummary };
