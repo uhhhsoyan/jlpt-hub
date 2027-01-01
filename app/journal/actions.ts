@@ -3,11 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { requireActionSession } from "@/lib/auth";
 import { DEFAULT_MODEL } from "@/lib/models";
+import { getThread } from "@/lib/chat";
 import { logInsight } from "@/lib/ledger";
 import { cleanCardFields } from "@/lib/output-cards-core";
 import { createOutputCard } from "@/lib/output-cards";
 import {
   addSelfNote,
+  addTutorNote,
   applyChecks,
   autosaveDraft as storeAutosave,
   closeEntry,
@@ -58,6 +60,7 @@ import {
   MAX_INTENT_CHARS,
   MAX_NOTE_CHARS,
   MAX_QUESTION_CHARS,
+  MAX_TUTOR_NOTE_CHARS,
   parseMonthKey,
   prepareCorrections,
   preparePraise,
@@ -637,6 +640,45 @@ export async function saveQuestionInsight(noteId: string): Promise<ActionResult>
     });
     revalidatePath("/insights");
     return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+// ==== Journal v2 (docs/plans/11-journal-v2.md, phase C): the tutor beside the page =================
+
+/**
+ * "Save as note" on a tutor answer: a `tutor` note on the entry, linked to its thread. The
+ * thread must be this entry's. Anchored to the thread's selection when it still matches the
+ * text; without one (or if the text no longer matches) it is unanchored and sits at the end of
+ * the margin under "From the tutor".
+ */
+export async function saveTutorNote(
+  entryId: string,
+  input: { threadId: string; body: string; selection: TextSelection | null },
+): Promise<NoteResult> {
+  await requireActionSession();
+  const body = cleanNoteText(input?.body);
+  if (!body) return { ok: false, error: "The note is empty." };
+  if (body.length > MAX_TUTOR_NOTE_CHARS) return { ok: false, error: `Keep it under ${MAX_TUTOR_NOTE_CHARS} characters.` };
+  if (!isId(entryId) || !isId(input.threadId)) return { ok: false, error: "That thread doesn't belong to this entry." };
+  try {
+    const thread = await getThread(input.threadId);
+    if (!thread || thread.contextKind !== "journal_entry" || thread.contextId !== entryId) return { ok: false, error: "That thread doesn't belong to this entry." };
+    const entry = await getEntryRow(entryId);
+    if (!entry) return { ok: false, error: "That entry no longer exists." };
+    if (!READING.includes(entry.status)) return { ok: false, error: "Notes open once the tutor has read the entry." };
+    const text = entry.originalText;
+    const r = input.selection;
+    const sel = r && typeof r.start === "number" && typeof r.end === "number" ? cleanSelection(text, r.start, r.end) : null;
+    const anchor = sel && sel.quote === r?.quote ? anchorAt(text, sel.start, sel.end) : null;
+    const id = await addTutorNote(entry.id, {
+      ...(sel && anchor ? { quote: sel.quote, ...anchor } : { quote: "", prefix: "", suffix: "", start: null, end: null }),
+      body,
+      threadId: thread.id,
+    });
+    revalidateEntry(entry.id);
+    return { ok: true, id };
   } catch (e) {
     return { ok: false, error: humanize(e) };
   }
