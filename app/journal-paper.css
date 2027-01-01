@@ -86,6 +86,17 @@
   background-color: color-mix(in srgb, var(--moss) 14%, transparent);
 }
 
+/* His own notes and questions (phase B): a soft indigo tint, under any underline it shares. */
+.j-mark-note,
+.j-mark-noted {
+  background-color: color-mix(in srgb, var(--ai) 14%, transparent);
+}
+
+.j-mark-note.j-mark-selected,
+.j-mark-noted.j-mark-selected {
+  background-color: color-mix(in srgb, var(--ai) 24%, transparent);
+}
+
 /* 200ms fades only. */
 .j-fade {
   animation: j-fade 200ms ease-out both;

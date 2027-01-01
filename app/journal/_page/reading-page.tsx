@@ -1,18 +1,35 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Furigana } from "@/app/furigana";
-import type { MarginNote } from "@/lib/journal-core";
+import { isSelfNote, isWordSelection, selectionSentence, type MarginCorrection, type MarginNote, type MarginPraise, type MarginSelfNote, type TextSelection } from "@/lib/journal-core";
 import type { EntryCardCounts } from "@/lib/output-cards";
-import { attemptCorrection, checkCorrections, dismissCorrection, queueJournalWord, revealAll, revealCorrection, undismissCorrection } from "../actions";
+import {
+  addJournalNote,
+  answerJournalQuestion,
+  attemptCorrection,
+  checkCorrections,
+  dismissCorrection,
+  queueJournalWord,
+  queueSelectedWord,
+  resolveNote,
+  revealAll,
+  revealCorrection,
+  saveQuestionInsight,
+  undismissCorrection,
+  updateJournalNote,
+} from "../actions";
 import { PAPER_LABEL, PAPER_LINK, PaperError } from "../ui";
 import { DateHeader, PageTopRow } from "./date-header";
 import { EntryFooter } from "./entry-footer";
 import { EntryPhotos } from "./entry-photos";
 import { ChevronLeft, ChevronRight, CloseGlyph } from "./glyphs";
-import { MakeCard } from "./make-card";
-import { NoteBody, NoteGlyph, noteLabel, type NoteBusy } from "./note-body";
+import { MakeCard, SelectionCard } from "./make-card";
+import { NoteBody, NoteGlyph, noteHeading, noteLabel, noteTone, type NoteBusy } from "./note-body";
+import { selectionToRange } from "./selection";
+import { SelectionMiniBar, SelectionToolbar, type SelectionAction, type SelectionBox } from "./selection-bar";
+import { AskDraft, ResolvedList, SelfNoteBody, type SelfBusy } from "./self-note";
 import type { ReadingView } from "./view";
 
 /** Page width (px) from which the notes sit in a margin column beside the text (400 + 28 + 252, plus padding). */
@@ -24,6 +41,31 @@ const GLYPH_GAP = 18;
 interface Anchor {
   top: number;
   height: number;
+}
+
+/** A draft in the margin (desktop) or the sheet (phone): Ask before the question exists, or a card from the selection. */
+interface Draft {
+  kind: "ask" | "card";
+  range: TextSelection;
+  sentence: string;
+  /** The selection's top, relative to the text: where the draft sits in the margin. */
+  top: number;
+}
+
+const TONE_BORDER = { shu: "border-shu-mark", moss: "border-moss", ai: "border-ai-ink", soft: "border-ink/25" } as const;
+const TONE_TEXT = { shu: "text-shu-small", moss: "text-moss", ai: "text-ai-ink", soft: "text-ink-soft" } as const;
+const TONE_BG = { shu: "bg-shu-mark/15", moss: "bg-moss/15", ai: "bg-ai-ink/15", soft: "bg-ink/10" } as const;
+
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const read = () => setOn(mq.matches);
+    read();
+    mq.addEventListener("change", read);
+    return () => mq.removeEventListener("change", read);
+  }, [query]);
+  return on;
 }
 
 function useReducedMotion(): boolean {
@@ -49,6 +91,11 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
   const reduced = useReducedMotion();
   const root = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLParagraphElement>(null);
+  const colRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLElement>(null);
+  /** A press on the phone's mini-bar has started: keep the bar while the selection clears under it. */
+  const holdRef = useRef(false);
+  const coarse = useMedia("(pointer: coarse)");
   const marginItems = useRef(new Map<string, HTMLElement>());
   const [wide, setWide] = useState(false);
   const [anchors, setAnchors] = useState<Record<string, Anchor>>({});
@@ -63,14 +110,25 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
   const [queued, setQueued] = useState<Record<string, string>>({});
   const [pageError, setPageError] = useState<string | null>(null);
   const [furigana, setFurigana] = useState(true);
+  const [sel, setSel] = useState<{ range: TextSelection; box: SelectionBox; colWidth: number } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const [draftPending, setDraftPending] = useState(false);
+  const [selfBusy, setSelfBusy] = useState<{ id: string; kind: SelfBusy } | null>(null);
+  const [insights, setInsights] = useState<Record<string, boolean>>({});
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [sheetH, setSheetH] = useState(0);
   const [, startTransition] = useTransition();
 
-  const { notes, segments } = view;
+  const { notes, segments, resolved } = view;
+  const reviewNotes = notes.filter((n) => n.kind === "correction" || n.kind === "praise");
   const hints = view.status === "hints";
   const readOnly = view.status === "closed";
   const cardsOpen = view.status !== "hints";
   const openNotes = notes.filter((n) => n.kind === "correction" && n.outcome === "open");
   const countsLine = `朱 ${view.counts.shu} · 花丸 ${view.counts.hanamaru} · 直せた ${view.counts.fixed}`;
+  const hasReview = reviewNotes.length > 0;
 
   // Which segment is each note's first, so the margin and the gutter can measure its line.
   const firstOf = useMemo(() => {
@@ -121,26 +179,38 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
     const ro = new ResizeObserver(() => setHeightsTick((t) => t + 1));
     marginItems.current.forEach((el) => ro.observe(el));
     return () => ro.disconnect();
-  }, [wide, notes]);
+  }, [wide, notes, draft]);
 
-  const expanded = wide ? (selected ?? openNotes[0]?.id ?? null) : null;
+  // One thing open at a time: a draft (Ask, Card) closes whatever note was open.
+  const expanded = wide && !draft ? (selected ?? openNotes[0]?.id ?? null) : null;
+
+  // The margin's rows in reading order; a draft sits among them at its selection.
+  const marginOrder = useMemo(() => {
+    const ids = notes.map((n) => ({ id: n.id, start: n.start ?? Number.MAX_SAFE_INTEGER }));
+    if (wide && draft) {
+      const at = ids.findIndex((x) => x.start > draft.range.start);
+      ids.splice(at === -1 ? ids.length : at, 0, { id: "draft", start: draft.range.start });
+    }
+    return ids.map((x) => x.id);
+  }, [notes, draft, wide]);
 
   // Stack the margin: each note at its line, pushed down when the one above would overlap.
   useLayoutEffect(() => {
     if (!wide) return;
     const out: Record<string, number> = {};
     let y = 0;
-    for (const n of notes) {
-      const top = Math.max(anchors[n.id]?.top ?? y, y);
-      out[n.id] = top;
-      y = top + (marginItems.current.get(n.id)?.offsetHeight ?? 24) + MARGIN_GAP;
+    for (const id of marginOrder) {
+      const want = id === "draft" ? draft?.top : anchors[id]?.top;
+      const top = Math.max(want ?? y, y);
+      out[id] = top;
+      y = top + (marginItems.current.get(id)?.offsetHeight ?? 24) + MARGIN_GAP;
     }
     // Reads laid-out heights, so it can only run after layout; it settles in one pass (no change, no update).
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPlaced((prev) => (notes.every((n) => prev[n.id] === out[n.id]) && Object.keys(prev).length === notes.length ? prev : out));
+    setPlaced((prev) => (marginOrder.every((id) => prev[id] === out[id]) && Object.keys(prev).length === marginOrder.length ? prev : out));
     // The column is at least as tall as its last note, so nothing below it is overlapped.
     setMarginMin(y > 0 ? y : undefined);
-  }, [wide, notes, anchors, expanded, heightsTick]);
+  }, [wide, marginOrder, draft, anchors, expanded, heightsTick]);
 
   const gutter = useMemo(() => {
     const out: Record<string, number> = {};
@@ -155,7 +225,52 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
     return out;
   }, [notes, anchors]);
 
-  const sheetNote = !wide && selected ? (notes.find((n) => n.id === selected) ?? null) : null;
+  const sheetNote = !wide && selected && !draft ? (notes.find((n) => n.id === selected) ?? null) : null;
+  const sheetDraft = !wide ? draft : null;
+  const sheetOpen = sheetNote !== null || sheetDraft !== null;
+  const sheetKey = sheetDraft ? "draft" : (sheetNote?.id ?? null);
+
+  // The sheet's height, so the phone's mini-bar can sit above it (re-observed when the sheet's content changes).
+  useEffect(() => {
+    const el = sheetRef.current;
+    if (!sheetKey || !el) return;
+    const ro = new ResizeObserver(() => setSheetH(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [sheetKey]);
+
+  // A selection inside the text (debounced): the toolbar's or mini-bar's subject. Leaving the text drops it.
+  useEffect(() => {
+    let timer: number | undefined;
+    const read = () => {
+      const el = textRef.current;
+      const col = colRef.current;
+      const s = window.getSelection();
+      const range = el ? selectionToRange(el, s, view.text) : null;
+      if (!range || !s || !col) {
+        if (!holdRef.current) setSel(null);
+        return;
+      }
+      const r = s.getRangeAt(0).getBoundingClientRect();
+      const c = col.getBoundingClientRect();
+      setSel({ range, box: { top: r.top - c.top, bottom: r.bottom - c.top, left: r.left - c.left, width: r.width }, colWidth: c.width });
+    };
+    const on = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(read, 120);
+    };
+    document.addEventListener("selectionchange", on);
+    return () => {
+      document.removeEventListener("selectionchange", on);
+      window.clearTimeout(timer);
+    };
+  }, [view.text]);
+
+  useEffect(() => {
+    if (!flash) return;
+    const t = window.setTimeout(() => setFlash(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [flash]);
 
   // On the phone, bring the span into the top part of the screen, clear of the sheet.
   useEffect(() => {
@@ -171,16 +286,145 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && selected) setSelected(null);
+      if (e.key !== "Escape") return;
+      if (draft && !draftPending) setDraft(null);
+      else if (selected) setSelected(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected]);
+  }, [selected, draft, draftPending]);
 
   function onSpan(ids: string[]) {
+    // A drag that ends on a mark is a selection, not a tap on the mark.
+    if (window.getSelection()?.isCollapsed === false) return;
+    if (draft) setDraft(null);
     if (selected && ids.includes(selected)) {
       setSelected(ids.length > 1 ? ids[(ids.indexOf(selected) + 1) % ids.length] : wide ? selected : null);
     } else setSelected(ids[0]);
+  }
+
+  // ---- selection actions (phase B) ---------------------------------------------------------------
+
+  function clearSelection() {
+    holdRef.current = false;
+    window.getSelection()?.removeAllRanges();
+    setSel(null);
+  }
+
+  function onSelectionAction(action: SelectionAction) {
+    const s = sel;
+    if (!s) return;
+    const { range } = s;
+    clearSelection();
+    if (action === "ask" || action === "card") {
+      setSelected(null);
+      setDraftError(null);
+      setDraft({ kind: action, range, sentence: selectionSentence(view.text, range.start, range.end).text, top: s.box.top });
+      return;
+    }
+    if (action === "note") {
+      setSelfBusy({ id: "new", kind: "save" });
+      startTransition(async () => {
+        const r = await addJournalNote(view.id, range, "note");
+        setSelfBusy(null);
+        if (!r.ok) {
+          setFlash(r.error);
+          return;
+        }
+        setDraft(null);
+        setSelected(r.id);
+        setFocusId(r.id);
+        router.refresh();
+      });
+      return;
+    }
+    startTransition(async () => {
+      const r = await queueSelectedWord(view.id, range);
+      setFlash(r.ok ? (r.created ? `✓ 単語帳へ · queued ${r.text}` : `${r.text} · already queued, seen again`) : r.error);
+    });
+  }
+
+  function runAnswer(id: string) {
+    setErrors((e) => ({ ...e, [id]: "" }));
+    setSelfBusy({ id, kind: "answer" });
+    startTransition(async () => {
+      const r = await answerJournalQuestion(id);
+      setSelfBusy(null);
+      if (!r.ok) setErrors((e) => ({ ...e, [id]: r.error }));
+      router.refresh();
+    });
+  }
+
+  function onAsk(question: string) {
+    if (!draft) return;
+    const { range } = draft;
+    setDraftPending(true);
+    setDraftError(null);
+    startTransition(async () => {
+      const r = await addJournalNote(view.id, range, "question", question);
+      setDraftPending(false);
+      if (!r.ok) {
+        setDraftError(r.error);
+        return;
+      }
+      setDraft(null);
+      setSelected(r.id);
+      router.refresh();
+      runAnswer(r.id);
+    });
+  }
+
+  function onCardDone(saved: boolean) {
+    setDraft(null);
+    if (saved) {
+      setFlash("✓ Card saved · in /journal/cards");
+      router.refresh();
+    }
+  }
+
+  function runSelf(id: string, kind: SelfBusy, fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) {
+    setErrors((e) => ({ ...e, [id]: "" }));
+    setSelfBusy({ id, kind });
+    startTransition(async () => {
+      const r = await fn();
+      setSelfBusy(null);
+      if (!r.ok) {
+        setErrors((e) => ({ ...e, [id]: r.error ?? "Something went wrong. Try again." }));
+        return;
+      }
+      after?.();
+      router.refresh();
+    });
+  }
+
+  const selfActions = {
+    onSaveBody: (id: string, body: string) => runSelf(id, "save", () => updateJournalNote(id, body)),
+    onResolve: (id: string, resolve: boolean) =>
+      runSelf(id, "resolve", () => resolveNote(id, resolve), () => {
+        if (resolve && selected === id) setSelected(null);
+        if (!resolve) setSelected(id);
+      }),
+    onRetry: (id: string) => runAnswer(id),
+    onSaveInsight: (id: string) => runSelf(id, "insight", () => saveQuestionInsight(id), () => setInsights((m) => ({ ...m, [id]: true }))),
+  };
+
+  const selfProps = (n: MarginSelfNote, size: "margin" | "sheet") => ({
+    ...selfActions,
+    note: n,
+    busy: selfBusy?.id === n.id ? selfBusy.kind : null,
+    error: errors[n.id] || null,
+    insightSaved: insights[n.id] ?? false,
+    autoFocus: focusId === n.id,
+    size,
+  });
+
+  function draftPanel(size: "margin" | "sheet") {
+    if (!draft) return null;
+    return draft.kind === "ask" ? (
+      <AskDraft selection={draft.range} pending={draftPending} error={draftError} size={size} onAsk={onAsk} onCancel={() => setDraft(null)} />
+    ) : (
+      <SelectionCard key={`${draft.range.start}-${draft.range.end}`} entryId={view.id} sentence={draft.sentence} onDone={onCardDone} />
+    );
   }
 
   function step(delta: number) {
@@ -193,6 +437,10 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
   // ---- note actions --------------------------------------------------------------------------
 
   const attemptOf = (n: MarginNote) => (n.kind === "correction" ? (attempts[n.id] ?? n.attempt ?? n.quote) : "");
+  const asCorrection = (id: string) => {
+    const n = notes.find((x) => x.id === id);
+    return n && n.kind === "correction" ? n : null;
+  };
 
   function run(id: string, kind: NoteBusy, fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) {
     setErrors((e) => ({ ...e, [id]: "" }));
@@ -212,8 +460,8 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
   const actions = {
     onAttempt: (id: string, value: string) => setAttempts((a) => ({ ...a, [id]: value })),
     onSaveAttempt: (id: string) => {
-      const n = notes.find((x) => x.id === id);
-      if (!n || n.kind !== "correction" || attempts[id] === undefined || attempts[id] === (n.attempt ?? n.quote)) return;
+      const n = asCorrection(id);
+      if (!n || attempts[id] === undefined || attempts[id] === (n.attempt ?? n.quote)) return;
       void attemptCorrection(view.id, id, attempts[id]);
     },
     onCheck: (id: string) => {
@@ -271,7 +519,7 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
     });
   }
 
-  const bodyProps = (n: MarginNote, size: "margin" | "sheet") => ({
+  const bodyProps = (n: MarginCorrection | MarginPraise, size: "margin" | "sheet") => ({
     ...actions,
     note: n,
     entryId: view.id,
@@ -287,12 +535,14 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
 
   const allBusy = busy?.id === "all";
   const sheetIndex = sheetNote ? notes.indexOf(sheetNote) : -1;
+  const selBusy = selfBusy?.id === "new" || draftPending;
+  const selWord = sel ? isWordSelection(sel.range.quote) : false;
 
   return (
     <div ref={root} className="j-fade">
       <article className="mx-auto w-full max-w-[680px] px-6 pb-16 @min-[46rem]/page:px-0 @min-[46rem]/page:pt-6">
-        <PageTopRow mode="reading" isToday={isToday} counts={notes.length > 0 ? countsLine : null} />
-        <DateHeader entryDate={view.entryDate} compact counts={notes.length > 0 ? countsLine : null} />
+        <PageTopRow mode="reading" isToday={isToday} counts={hasReview ? countsLine : null} />
+        <DateHeader entryDate={view.entryDate} compact counts={hasReview ? countsLine : null} />
 
         {view.imagePaths.length > 0 && (
           <section aria-label="Your page" className="mt-3">
@@ -309,9 +559,9 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
           </p>
         )}
 
-        {(hints || notes.length === 0) && (
+        {(hints || !hasReview) && (
           <div className="mt-4 flex min-h-8 items-center gap-3 @min-[46rem]/page:mt-5 @min-[46rem]/page:justify-end @min-[46rem]/page:pr-0">
-            {notes.length === 0 && <p className="j-mincho text-[13px] text-moss">間違いなし · nothing to fix</p>}
+            {!hasReview && <p className="j-mincho text-[13px] text-moss">間違いなし · nothing to fix</p>}
             {hints && (
               <span className="ml-auto flex items-center gap-4 @min-[46rem]/page:w-[252px] @min-[46rem]/page:ml-0">
                 {changed.length > 1 && (
@@ -334,11 +584,18 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
           </div>
         )}
 
-        <div className={`flex gap-7 ${hints || notes.length === 0 ? "mt-2" : "mt-5 @min-[46rem]/page:mt-[22px]"}`}>
-          <div className="relative min-w-0 flex-1 pr-3 @min-[46rem]/page:w-[400px] @min-[46rem]/page:flex-none @min-[46rem]/page:pr-0">
+        <div className={`flex gap-7 ${hints || !hasReview ? "mt-2" : "mt-5 @min-[46rem]/page:mt-[22px]"}`}>
+          <div ref={colRef} className="relative min-w-0 flex-1 pr-3 @min-[46rem]/page:w-[400px] @min-[46rem]/page:flex-none @min-[46rem]/page:pr-0">
+            {/* Every segment carries its offset (data-start) and only its own text: selectionToRange reads them. */}
             <p ref={textRef} lang="ja" className="j-learner j-reading text-ink">
               {segments.map((seg, i) => {
-                if (seg.ids.length === 0 || !seg.mark) return <Fragment key={i}>{seg.text}</Fragment>;
+                if (seg.ids.length === 0 || !seg.mark) {
+                  return (
+                    <span key={i} data-start={seg.start}>
+                      {seg.text}
+                    </span>
+                  );
+                }
                 const isSel = (selected !== null && seg.ids.includes(selected)) || (expanded !== null && seg.ids.includes(expanded));
                 const first = firstOf[i];
                 const label = notes.find((n) => n.id === seg.ids[0]);
@@ -347,6 +604,7 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
                     key={i}
                     role="button"
                     tabIndex={0}
+                    data-start={seg.start}
                     data-first-of={first || undefined}
                     aria-pressed={isSel}
                     aria-label={label ? `${seg.text}: ${noteLabel(label)}` : seg.text}
@@ -357,7 +615,7 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
                         onSpan(seg.ids);
                       }
                     }}
-                    className={`j-mark j-mark-${seg.mark} ${isSel ? "j-mark-selected" : ""}`}
+                    className={`j-mark j-mark-${seg.mark} ${seg.noted && seg.mark !== "note" ? "j-mark-noted" : ""} ${isSel ? "j-mark-selected" : ""}`}
                   >
                     {seg.text}
                   </span>
@@ -375,44 +633,61 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
                   aria-pressed={selected === n.id}
                   style={{ top: gutter[n.id] ?? 0 }}
                   className={`absolute left-0 flex size-6 items-center justify-center rounded-full transition-[top] duration-200 motion-reduce:transition-none ${
-                    selected === n.id ? "bg-shu-mark/15" : ""
+                    selected === n.id ? TONE_BG[noteTone(n)] : ""
                   }`}
                 >
                   <NoteGlyph note={n} />
                 </button>
               ))}
             </div>
+            {sel && !coarse && <SelectionToolbar box={sel.box} columnWidth={sel.colWidth} word={selWord} busy={selBusy} onAction={onSelectionAction} />}
+            {resolved.length > 0 && (
+              <div className="mt-4 @min-[46rem]/page:hidden">
+                <ResolvedList notes={resolved} busyId={selfBusy?.kind === "resolve" ? selfBusy.id : null} onReopen={(id) => selfActions.onResolve(id, false)} />
+              </div>
+            )}
           </div>
 
           {/* The desktop margin: notes at their lines, one expanded. */}
           <aside aria-label="Margin notes" className="relative hidden w-[252px] shrink-0 @min-[46rem]/page:block" style={{ minHeight: marginMin }}>
-            {notes.map((n) => {
+            {marginOrder.map((id) => {
+              const n = id === "draft" ? null : notes.find((x) => x.id === id);
+              if (id !== "draft" && !n) return null;
+              const ref = (el: HTMLDivElement | null) => {
+                if (el) marginItems.current.set(id, el);
+                else marginItems.current.delete(id);
+              };
+              const frame = `absolute inset-x-0 transition-[top] duration-200 motion-reduce:transition-none ${placed[id] === undefined ? "opacity-0" : ""}`;
+              if (!n) {
+                return (
+                  <div key="draft" ref={ref} style={{ top: placed[id] ?? 0 }} className={frame}>
+                    <div className="flex flex-col gap-1.5 border-l-2 border-ai-ink py-0.5 pl-3">
+                      <span className="text-[11px] tracking-[.1em] text-ai-ink uppercase">{draft?.kind === "ask" ? "聞く · ask the tutor" : "カード · card"}</span>
+                      {draftPanel("margin")}
+                    </div>
+                  </div>
+                );
+              }
               const open = expanded === n.id;
+              const tone = noteTone(n);
               return (
-                <div
-                  key={n.id}
-                  ref={(el) => {
-                    if (el) marginItems.current.set(n.id, el);
-                    else marginItems.current.delete(n.id);
-                  }}
-                  style={{ top: placed[n.id] ?? 0 }}
-                  className={`absolute inset-x-0 transition-[top] duration-200 motion-reduce:transition-none ${placed[n.id] === undefined ? "opacity-0" : ""}`}
-                >
+                <div key={n.id} ref={ref} style={{ top: placed[n.id] ?? 0 }} className={frame}>
                   {open ? (
-                    <div className={`flex flex-col gap-1.5 border-l-2 py-0.5 pl-3 ${n.kind === "praise" ? "border-moss" : n.kind === "correction" && n.outcome === "dismissed" ? "border-ink/25" : "border-shu-mark"}`}>
+                    <div className={`flex flex-col gap-1.5 border-l-2 py-0.5 pl-3 ${TONE_BORDER[tone]}`}>
                       <button type="button" onClick={() => setSelected(n.id)} className="flex items-center gap-2 text-left">
                         <NoteGlyph note={n} />
-                        <span className={`text-[11px] tracking-[.1em] uppercase ${n.kind === "praise" ? "text-moss" : "text-shu-small"}`}>{n.kind === "praise" ? "花丸" : noteLabel(n)}</span>
+                        <span className={`text-[11px] tracking-[.1em] uppercase ${TONE_TEXT[tone]}`}>{noteHeading(n)}</span>
                       </button>
-                      <NoteBody {...bodyProps(n, "margin")} />
+                      {isSelfNote(n) ? <SelfNoteBody key={n.id} {...selfProps(n, "margin")} /> : <NoteBody {...bodyProps(n, "margin")} />}
                     </div>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setSelected(n.id)}
-                      className={`flex w-full items-start gap-2 text-left text-[12px] tracking-[.06em] hover:opacity-80 ${
-                        n.kind === "praise" ? "text-moss" : n.kind === "correction" && n.outcome === "dismissed" ? "text-ink-soft" : "text-shu-small"
-                      }`}
+                      onClick={() => {
+                        setDraft(null);
+                        setSelected(n.id);
+                      }}
+                      className={`flex w-full items-start gap-2 text-left text-[12px] tracking-[.06em] hover:opacity-80 ${TONE_TEXT[tone]}`}
                     >
                       <span className="mt-[5px] flex">
                         <NoteGlyph note={n} />
@@ -425,6 +700,11 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
                 </div>
               );
             })}
+            {resolved.length > 0 && (
+              <div style={{ paddingTop: marginMin ?? 0 }}>
+                <ResolvedList notes={resolved} busyId={selfBusy?.kind === "resolve" ? selfBusy.id : null} onReopen={(id) => selfActions.onResolve(id, false)} />
+              </div>
+            )}
           </aside>
         </div>
 
@@ -489,11 +769,61 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
 
         <EntryFooter id={view.id} status={view.status} closedAt={view.closedAt} />
         {/* Room to scroll the last lines above the sheet. */}
-        {sheetNote && <div aria-hidden="true" className="h-[45dvh]" />}
+        {sheetOpen && <div aria-hidden="true" className="h-[45dvh]" />}
       </article>
+
+      {sel && coarse && (
+        <SelectionMiniBar
+          word={selWord}
+          busy={selBusy}
+          bottom={sheetOpen ? `${sheetH + 8}px` : "calc(env(safe-area-inset-bottom) + 12px)"}
+          frame={sheetBox}
+          onHold={() => {
+            holdRef.current = true;
+            // A press that never becomes a tap must not leave the bar up after the selection is gone.
+            window.setTimeout(() => {
+              if (!holdRef.current) return;
+              holdRef.current = false;
+              if (window.getSelection()?.isCollapsed !== false) setSel(null);
+            }, 800);
+          }}
+          onAction={onSelectionAction}
+        />
+      )}
+
+      {flash && (
+        <p
+          role="status"
+          style={{ bottom: sheetOpen ? sheetH + 12 : 24, ...(sheetBox ? { left: sheetBox.left, width: sheetBox.width } : {}) }}
+          className="j-fade pointer-events-none fixed inset-x-0 z-40 flex justify-center px-4"
+        >
+          <span lang="ja" className="rounded-full bg-ink px-4 py-2 text-[13px] text-paper shadow-[0_6px_20px_rgba(43,38,34,.22)]">
+            {flash}
+          </span>
+        </p>
+      )}
+
+      {sheetDraft && (
+        <section
+          ref={sheetRef}
+          aria-label={sheetDraft.kind === "ask" ? "Ask the tutor" : "New card"}
+          style={sheetBox ? { left: sheetBox.left, width: sheetBox.width } : undefined}
+          className="j-fade fixed inset-x-0 bottom-0 z-30 flex max-h-[45dvh] flex-col rounded-t-[18px] bg-paper-3 shadow-[0_-8px_30px_rgba(43,38,34,.12)]"
+        >
+          <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-ink/25" aria-hidden="true" />
+          <div className="flex shrink-0 items-center justify-between gap-2 px-5 pt-1">
+            <span className="truncate text-[12px] tracking-[.1em] text-ai-ink uppercase">{sheetDraft.kind === "ask" ? "聞く · ask the tutor" : "カード · card"}</span>
+            <button type="button" onClick={() => setDraft(null)} disabled={draftPending} aria-label="Close" className="flex size-10 items-center justify-center text-ink-soft hover:text-ink">
+              <CloseGlyph size={16} />
+            </button>
+          </div>
+          <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pt-2 pb-[max(24px,env(safe-area-inset-bottom))]">{draftPanel("sheet")}</div>
+        </section>
+      )}
 
       {sheetNote && (
         <section
+          ref={sheetRef}
           aria-label="Margin note"
           style={sheetBox ? { left: sheetBox.left, width: sheetBox.width } : undefined}
           className="j-fade fixed inset-x-0 bottom-0 z-30 flex max-h-[45dvh] flex-col rounded-t-[18px] bg-paper-3 shadow-[0_-8px_30px_rgba(43,38,34,.12)]"
@@ -502,9 +832,7 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
           <div className="flex shrink-0 items-center justify-between gap-2 px-5 pt-1">
             <div className="flex min-w-0 items-center gap-2.5">
               <NoteGlyph note={sheetNote} />
-              <span className={`truncate text-[12px] tracking-[.1em] uppercase ${sheetNote.kind === "praise" ? "text-moss" : "text-shu-small"}`}>
-                {sheetNote.kind === "praise" ? "花丸" : noteLabel(sheetNote)}
-              </span>
+              <span className={`truncate text-[12px] tracking-[.1em] uppercase ${TONE_TEXT[noteTone(sheetNote)]}`}>{noteHeading(sheetNote)}</span>
               <span className="shrink-0 text-[12px] text-ink-soft">
                 {sheetIndex + 1} / {notes.length}
               </span>
@@ -522,7 +850,7 @@ export function ReadingPage({ view, isToday, cards }: { view: ReadingView; isTod
             </div>
           </div>
           <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pt-2 pb-[max(24px,env(safe-area-inset-bottom))]">
-            <NoteBody key={sheetNote.id} {...bodyProps(sheetNote, "sheet")} />
+            {isSelfNote(sheetNote) ? <SelfNoteBody key={sheetNote.id} {...selfProps(sheetNote, "sheet")} /> : <NoteBody key={sheetNote.id} {...bodyProps(sheetNote, "sheet")} />}
           </div>
         </section>
       )}

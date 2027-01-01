@@ -5,7 +5,9 @@ import {
   pageCounts,
   toMarginCorrection,
   toMarginPraise,
+  toMarginSelfNote,
   type MarginNote,
+  type MarginSelfNote,
   type MarkSegment,
   type MarkSpan,
 } from "@/lib/journal-core";
@@ -25,7 +27,10 @@ export interface ReadingView {
   intent: string | null;
   overall: string | null;
   segments: MarkSegment[];
+  /** Every open note in reading order: corrections, praise and his own notes and questions. */
   notes: MarginNote[];
+  /** His resolved notes and questions: out of the text and the margin, listed under "Resolved". */
+  resolved: MarginSelfNote[];
   counts: { shu: number; hanamaru: number; fixed: number };
   natural: { text: string; reading: string | null; gloss: string | null; notes: string | null } | null;
   revisionNotes: RevisionNote[];
@@ -46,11 +51,16 @@ export function readingView(page: JournalEntryPage): ReadingView {
       : entry.usedWell.map((u, i) =>
           toMarginPraise(text, { id: `legacy-${i}`, quote: u.quote, prefix: "", suffix: "", start: null, end: null, body: u.note, tags: u.tags }),
         );
-  const notes = orderMarginNotes([...corrections2, ...praise]);
+  const selfRows = rows.filter((n): n is typeof n & { kind: "note" | "question" } => n.kind === "note" || n.kind === "question");
+  const self = selfRows.map((n) => toMarginSelfNote(text, n));
+  const notes = orderMarginNotes([...corrections2, ...praise, ...self.filter((n) => !n.resolved)]);
   // Dismissed corrections keep their margin entry (collapsed, with an undo) but lose the mark in the text.
   const spans: MarkSpan[] = [
     ...corrections2.filter((c) => c.outcome !== "dismissed").map((c) => ({ id: c.id, start: c.start, end: c.end, mark: c.severity })),
     ...praise.filter((p) => p.start !== null && p.end !== null).map((p) => ({ id: p.id, start: p.start as number, end: p.end as number, mark: "praise" as const })),
+    ...self
+      .filter((n) => !n.resolved && n.start !== null && n.end !== null)
+      .map((n) => ({ id: n.id, start: n.start as number, end: n.end as number, mark: "note" as const })),
   ];
   return {
     id: entry.id,
@@ -62,6 +72,7 @@ export function readingView(page: JournalEntryPage): ReadingView {
     overall: entry.overall,
     segments: markSegments(text, spans),
     notes,
+    resolved: orderMarginNotes(self.filter((n) => n.resolved)) as MarginSelfNote[],
     counts: pageCounts(corrections, praise.length),
     // The natural version holds every fix, so it stays on the server until the whole entry is revealed.
     natural:
