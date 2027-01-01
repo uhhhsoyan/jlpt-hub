@@ -6,8 +6,8 @@ confirmed every file and gap named below; its amendments are folded in and marke
 "(settled 2026-12-19)" where they changed a default.
 Phase 1 (typed journal, end to end) is in PRs #56 (core) and #57 (UI), stacked.
 Phase 2 (handwritten: browser upload, `transcribe`, transcription review) is in PRs #58 (upload) and #59 (journal), stacked.
-Phase 3, ledger half (evidence on close, `/journal/report`, connector tools and instructions, the Hindsight document) is on branches `feat/journal-evidence` and `feat/journal-connector`, stacked.
-Phase 3 output cards (`output_cards`, make a card from a correction or the natural version, `/journal/cards`, Anki export) is on branch `feat/output-cards`.
+Phase 3, ledger half (evidence on close, `/journal/report`, connector tools and instructions, the Hindsight document) shipped as PRs #61 and #63.
+Phase 3 output cards (`output_cards`, make a card from a correction or the natural version, `/journal/cards`, Anki export) shipped as PR #60. Plan 10 is complete through phase 3; the experience redesign and chat are plan 11 (`11-journal-v2.md`), which supersedes the Chat outline at the end of this document.
 
 ## Why
 
