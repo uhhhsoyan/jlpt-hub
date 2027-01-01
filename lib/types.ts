@@ -421,8 +421,11 @@ export interface ReviewCorrection {
   tags: ExtractedTag[];
 }
 
+/** A used-well note as `review` returns it (journal-review-v2): anchored like a correction, by quote + occurrence. */
 export interface ReviewUsedWell {
   quote: string;
+  /** Which occurrence of `quote` in the text (0-based) when it repeats. */
+  occurrence: number;
   note: string;
   tags: ExtractedTag[];
 }
@@ -437,7 +440,25 @@ export interface ReviewResult {
   /** What the natural version had to use above N4, or empty. */
   naturalNotes: string;
   usedWell: ReviewUsedWell[];
+  /** The teacher's 一言: one or two sentences on the entry as a whole (journal-review-v2). */
+  overall: string;
 }
+
+/** The learner's optional confidence tap before a reveal (docs/plans/11-journal-v2.md, "Margin notes"). */
+export const CORRECTION_CONFIDENCES = ["sure", "unsure"] as const;
+export type CorrectionConfidence = (typeof CORRECTION_CONFIDENCES)[number];
+
+/**
+ * A margin note that is not a correction (docs/plans/11-journal-v2.md, "Margin notes"):
+ * `praise` (the review's used-well, anchored), `note` and `question` (the learner's own, phase
+ * B), `tutor` (an answer saved back from chat, phase C).
+ */
+export const JOURNAL_NOTE_KINDS = ["praise", "note", "question", "tutor"] as const;
+export type JournalNoteKind = (typeof JOURNAL_NOTE_KINDS)[number];
+
+/** Who wrote a margin note. */
+export const JOURNAL_NOTE_AUTHORS = ["ai", "self", "tutor", "teacher"] as const;
+export type JournalNoteAuthor = (typeof JOURNAL_NOTE_AUTHORS)[number];
 
 /** Per correction, how the revision did. `fixed` → outcome `self-fixed`; the rest → `revealed`. */
 export const RECHECK_VERDICTS = ["fixed", "not-fixed", "changed-still-wrong"] as const;
