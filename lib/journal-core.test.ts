@@ -370,11 +370,12 @@ const reviewFixture = () => ({
   gloss: "It rained yesterday, so I read a book at home.",
   naturalNotes: "",
   usedWell: [
-    { quote: "家で本を読みました", note: "Clean で for place of action.", tags: [{ kind: "grammar", text: "で" }] },
-    { quote: "a", note: "b", tags: [] },
-    { quote: "c", note: "d", tags: [] },
-    { quote: "e", note: "f", tags: [] },
+    { quote: "家で本を読みました", occurrence: 0, note: "Clean で for place of action.", tags: [{ kind: "grammar", text: "で" }] },
+    { quote: "a", occurrence: 0, note: "b", tags: [] },
+    { quote: "c", occurrence: 0, note: "d", tags: [] },
+    { quote: "e", occurrence: 0, note: "f", tags: [] },
   ],
+  overall: "  A clear entry. Look again at past forms.  ",
 });
 
 test("parseReviewResult trims text but not quotes, normalizes categories, drops bad tags, caps used-well", () => {
@@ -386,6 +387,23 @@ test("parseReviewResult trims text but not quotes, normalizes categories, drops 
   assert.deepEqual(r.corrections[0].tags, [{ kind: "grammar", text: "〜かった" }]);
   assert.equal(r.corrections[1].category, "gap");
   assert.equal(r.usedWell.length, 3);
+  assert.deepEqual(r.usedWell[0], { quote: "家で本を読みました", occurrence: 0, note: "Clean で for place of action.", tags: [{ kind: "grammar", text: "で" }] });
+  assert.equal(r.overall, "A clear entry. Look again at past forms.");
+});
+
+test("parseReviewResult (v2): used-well quotes stay exact, occurrence and overall are required", () => {
+  const spaced = reviewFixture();
+  spaced.usedWell[0].quote = " 家で";
+  assert.equal(parseReviewResult(spaced).usedWell[0].quote, " 家で");
+  const noOverall = reviewFixture() as unknown as Record<string, unknown>;
+  delete noOverall.overall;
+  assert.throws(() => parseReviewResult(noOverall), /missing "overall"/);
+  const badOcc = reviewFixture() as unknown as { usedWell: Record<string, unknown>[] };
+  badOcc.usedWell[0].occurrence = 1.5;
+  assert.throws(() => parseReviewResult(badOcc), /used-well note 1 has a non-integer occurrence/);
+  const empty = reviewFixture();
+  empty.usedWell = [{ quote: "  ", occurrence: 0, note: "", tags: [] }];
+  assert.equal(parseReviewResult(empty).usedWell.length, 0);
 });
 
 test("parseReviewResult rejects a malformed result", () => {

@@ -3,12 +3,14 @@ import {
   JOURNAL_SEVERITIES,
   RECHECK_VERDICTS,
   TRANSCRIPT_FLAG_KINDS,
+  type CorrectionConfidence,
   type CorrectionOutcome,
   type ExtractedTag,
   type ItemKind,
   type JournalMedium,
   type JournalSeverity,
   type JournalStatus,
+  type JournalNoteKind,
   type JournalUsedWell,
   type QuestionTag,
   type RecheckResult,
@@ -483,6 +485,12 @@ function resolvedItemIds(tags: QuestionTag[] | null | undefined): string[] {
 export function buildJournalEvidence(
   entry: { id: string; takenAt: Date; usedWell: JournalUsedWell[] | null | undefined },
   corrections: { id: string; outcome: CorrectionOutcome; tags: QuestionTag[] | null | undefined }[],
+  /**
+   * The entry's `journal_notes` (plan 11). Its `praise` rows are the used-well source when there
+   * are any; an entry reviewed before them (or logged from a chat) has none and falls back to the
+   * legacy `used_well` jsonb, so nothing is counted twice.
+   */
+  notes: { kind: JournalNoteKind; tags: QuestionTag[] | null | undefined }[] = [],
 ): JournalEvidenceRow[] {
   const rows: JournalEvidenceRow[] = [];
   const base = { source: "journal" as const, kind: "exposure" as const, occurredAt: entry.takenAt };
@@ -492,7 +500,9 @@ export function buildJournalEvidence(
       rows.push({ ...base, itemId, correct: false, meta: { entryId: entry.id, correctionId: c.id, production: true } });
     }
   }
-  for (const u of entry.usedWell ?? []) {
+  const praise = notes.filter((n) => n.kind === "praise");
+  const usedWell: { tags: QuestionTag[] | null | undefined }[] = praise.length > 0 ? praise : (entry.usedWell ?? []);
+  for (const u of usedWell) {
     for (const itemId of resolvedItemIds(u.tags)) {
       rows.push({ ...base, itemId, correct: true, meta: { entryId: entry.id, production: true, usedWell: true } });
     }
@@ -566,9 +576,12 @@ export function parseReviewResult(raw: unknown): ReviewResult {
     .map((u, i) => {
       const where = `used-well note ${i + 1}`;
       if (!isObject(u)) throw new Error(`The model's ${where} is not an object.`);
-      return { quote: str(u, "quote", where).trim(), note: str(u, "note", where).trim(), tags: tagsOf(arr(u, "tags", where)) };
+      const occurrence = field(u, "occurrence", where);
+      if (typeof occurrence !== "number" || !Number.isInteger(occurrence)) throw new Error(`The model's ${where} has a non-integer occurrence.`);
+      // The quote anchors like a correction's, so it stays character for character.
+      return { quote: str(u, "quote", where), occurrence, note: str(u, "note", where).trim(), tags: tagsOf(arr(u, "tags", where)) };
     })
-    .filter((u) => u.quote || u.note)
+    .filter((u) => u.quote.trim() || u.note)
     .slice(0, MAX_USED_WELL);
   const naturalText = str(raw, "naturalText", "review").trim();
   if (!naturalText) throw new Error("The model returned no natural version.");
@@ -579,6 +592,7 @@ export function parseReviewResult(raw: unknown): ReviewResult {
     gloss: str(raw, "gloss", "review").trim(),
     naturalNotes: str(raw, "naturalNotes", "review").trim(),
     usedWell,
+    overall: str(raw, "overall", "review").trim(),
   };
 }
 
@@ -641,4 +655,666 @@ export function parseRecheckResult(raw: unknown, positions: number[]): RecheckRe
     })
     .filter((n) => n.note);
   return { verdicts, newErrors };
+}
+
+// ==== Journal v2 (docs/plans/11-journal-v2.md, phase A) ==========================================
+
+// ---- Anchoring with context ----------------------------------------------------------------------
+
+/** Characters of context kept on each side of a note's quote. */
+export const CONTEXT_CHARS = 16;
+
+export interface ContextAnchor {
+  start: number;
+  end: number;
+  /** Up to CONTEXT_CHARS characters before the quote. */
+  prefix: string;
+  /** Up to CONTEXT_CHARS characters after it. */
+  suffix: string;
+}
+
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
+/** The context before `start`, never starting on the second half of a surrogate pair. */
+function contextBefore(text: string, start: number): string {
+  let from = Math.max(0, start - CONTEXT_CHARS);
+  if (from > 0 && isLowSurrogate(text.charCodeAt(from))) from += 1;
+  return text.slice(from, start);
+}
+
+/** The context after `end`, never ending on the first half of a surrogate pair. */
+function contextAfter(text: string, end: number): string {
+  let to = Math.min(text.length, end + CONTEXT_CHARS);
+  if (to < text.length && isHighSurrogate(text.charCodeAt(to - 1))) to -= 1;
+  return text.slice(end, to);
+}
+
+/**
+ * Anchors a quote the way Hypothesis does: its offsets plus the text on either side, so it can
+ * be found again if the offsets ever stop matching. Null when the quote is not in the text at
+ * that occurrence.
+ */
+export function anchorWithContext(text: string, quote: string, occurrence: number): ContextAnchor | null {
+  const start = findOccurrence(text, quote, occurrence);
+  if (start === -1) return null;
+  const end = start + quote.length;
+  return { start, end, prefix: contextBefore(text, start), suffix: contextAfter(text, end) };
+}
+
+function commonSuffixLength(a: string, b: string): number {
+  let n = 0;
+  while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++;
+  return n;
+}
+
+function commonPrefixLength(a: string, b: string): number {
+  let n = 0;
+  while (n < a.length && n < b.length && a[n] === b[n]) n++;
+  return n;
+}
+
+export interface FoundAnchor {
+  start: number;
+  end: number;
+  /** False when the quote itself was not found and the span was recovered from the context. */
+  exact: boolean;
+}
+
+/**
+ * Finds a note again from its quote and context. Every occurrence of the quote is scored by
+ * how much of the prefix and suffix still sits around it, and the best wins (the first on a
+ * tie). When the quote is gone, the fuzzy fallback looks for the prefix followed closely by
+ * the suffix and returns what lies between; null (an orphan) when that fails too.
+ */
+export function findByContext(text: string, quote: string, prefix = "", suffix = ""): FoundAnchor | null {
+  if (quote) {
+    let best: { at: number; score: number } | null = null;
+    for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) {
+      const score = commonSuffixLength(text.slice(Math.max(0, at - prefix.length), at), prefix) + commonPrefixLength(text.slice(at + quote.length), suffix);
+      if (!best || score > best.score) best = { at, score };
+    }
+    if (best) return { start: best.at, end: best.at + quote.length, exact: true };
+  }
+  if (!prefix && !suffix) return null;
+  const maxGap = Math.max(quote.length * 2, quote.length + 8);
+  // Full context first, then the half nearest the quote (the far ends are likeliest to have changed).
+  const tries: [string, string][] = [[prefix, suffix]];
+  const half = (s: string, fromEnd: boolean) => (fromEnd ? s.slice(Math.floor(s.length / 2)) : s.slice(0, Math.ceil(s.length / 2)));
+  if (prefix.length > 1 || suffix.length > 1) tries.push([half(prefix, true), half(suffix, false)]);
+  for (const [pre, suf] of tries) {
+    const starts: number[] = [];
+    if (!pre) starts.push(0);
+    else for (let at = text.indexOf(pre); at !== -1; at = text.indexOf(pre, at + 1)) starts.push(at + pre.length);
+    for (const start of starts) {
+      const end = suf ? text.indexOf(suf, start) : text.length;
+      if (end === -1 || end - start > maxGap) continue;
+      if (end > start) return { start, end, exact: false };
+    }
+  }
+  return null;
+}
+
+// ---- Sentences -----------------------------------------------------------------------------------
+
+export interface Sentence {
+  text: string;
+  start: number;
+  end: number;
+}
+
+const TERMINATORS = new Set(["。", "！", "？", "!", "?"]);
+const OPENERS = new Set(["「", "『", "（", "("]);
+const CLOSERS = new Set(["」", "』", "）", ")"]);
+
+/**
+ * The text cut into sentences with their offsets: after 。！？ (and ASCII !?) plus any closing
+ * brackets that follow, and at every line break. A terminator inside 「…」 does not end the
+ * sentence, so 「はい。」と言いました。 stays whole. Whitespace at either end is left out.
+ */
+export function splitSentences(text: string): Sentence[] {
+  const out: Sentence[] = [];
+  const push = (s: number, e: number) => {
+    while (s < e && /\s/.test(text[s])) s++;
+    while (e > s && /\s/.test(text[e - 1])) e--;
+    if (e > s) out.push({ text: text.slice(s, e), start: s, end: e });
+  };
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\n") {
+      push(start, i);
+      start = i + 1;
+      depth = 0;
+      continue;
+    }
+    if (OPENERS.has(ch)) depth += 1;
+    else if (CLOSERS.has(ch)) depth = Math.max(0, depth - 1);
+    else if (TERMINATORS.has(ch) && depth === 0) {
+      let j = i + 1;
+      while (j < text.length && (TERMINATORS.has(text[j]) || CLOSERS.has(text[j]))) j++;
+      push(start, j);
+      start = j;
+      i = j - 1;
+    }
+  }
+  push(start, text.length);
+  return out;
+}
+
+/** The sentence holding `offset`, or null when it falls between sentences. */
+export function sentenceAt(text: string, offset: number): Sentence | null {
+  return splitSentences(text).find((s) => offset >= s.start && offset < s.end) ?? null;
+}
+
+// ---- Per-note attempts -----------------------------------------------------------------------------
+
+/** Longest attempt at one correction. */
+export const MAX_ATTEMPT_CHARS = 200;
+
+/** An attempt as stored: one line, trimmed. Empty is allowed (it means "delete the quote"). */
+export function cleanAttempt(raw: string): string {
+  return (raw ?? "").replace(/[\r\n]+/g, "").trim();
+}
+
+/** True when the attempt is the quote again (whitespace and width aside): nothing to check. */
+export function isUnchangedAttempt(quote: string, attempt: string): boolean {
+  return isUnchangedRevision(quote, attempt);
+}
+
+export interface AttemptSpan {
+  start: number;
+  end: number;
+  attempt: string | null;
+  outcome: CorrectionOutcome;
+}
+
+/**
+ * `revised_text` derived from the per-note attempts (plan 11 decision 5): each attempt replaces
+ * its correction's span in the original, left to right. Dismissed corrections and ones without
+ * an attempt keep the original words; an attempt whose span overlaps one already applied is
+ * skipped. Null when no correction carries an attempt.
+ */
+export function applyAttempts(original: string, corrections: AttemptSpan[]): string | null {
+  const edits = corrections
+    .filter((c) => c.attempt !== null && c.outcome !== "dismissed" && c.start >= 0 && c.end >= c.start && c.end <= original.length)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  if (edits.length === 0) return null;
+  let out = "";
+  let cursor = 0;
+  for (const e of edits) {
+    if (e.start < cursor) continue;
+    out += original.slice(cursor, e.start) + (e.attempt ?? "");
+    cursor = e.end;
+  }
+  return out + original.slice(cursor);
+}
+
+/** The sentence around a correction with his attempt in place of the quote, for the recheck prompt. */
+export function attemptInContext(original: string, c: { start: number; end: number }, attempt: string): { before: string; after: string } {
+  const sentence = sentenceAt(original, c.start) ?? { start: 0, end: original.length };
+  const from = Math.min(sentence.start, c.start);
+  const to = Math.max(sentence.end, c.end);
+  const before = original.slice(from, to);
+  const after = original.slice(from, c.start) + attempt + original.slice(c.end, to);
+  return { before, after };
+}
+
+// ---- Status (v2) -----------------------------------------------------------------------------------
+
+/** Every correction that is not dismissed has an outcome other than `open` (vacuously true for none). */
+export function allSettled(corrections: { outcome: CorrectionOutcome }[]): boolean {
+  return corrections.every((c) => c.outcome !== "open");
+}
+
+/**
+ * The v2 status rule: an entry in `hints` becomes `revealed` once every correction is settled
+ * (self-fixed, revealed or dismissed), note by note or all at once. Any other status is kept.
+ */
+export function statusAfterSettling(status: JournalStatus, corrections: { outcome: CorrectionOutcome }[]): JournalStatus {
+  return status === "hints" && allSettled(corrections) ? "revealed" : status;
+}
+
+/** The status a fresh review lands in: `hints`, or straight to `revealed` when there is nothing to find. */
+export function statusAfterReview(correctionCount: number): JournalStatus {
+  return correctionCount === 0 ? "revealed" : "hints";
+}
+
+/** A per-note attempt, check or reveal needs the entry in `hints` and the correction still open. */
+export function canWorkOnCorrection(status: JournalStatus, outcome: CorrectionOutcome): boolean {
+  return status === "hints" && outcome === "open";
+}
+
+/** "Not a mistake" (and its undo) on a settled correction, while the entry is not closed. */
+export function canDismissCorrection(status: JournalStatus, outcome: CorrectionOutcome): boolean {
+  return (status === "hints" || status === "revealed") && outcome !== "open";
+}
+
+export function isConfidence(v: unknown): v is CorrectionConfidence {
+  return v === "sure" || v === "unsure";
+}
+
+// ---- Praise ----------------------------------------------------------------------------------------
+
+export interface AnchoredPraise extends ContextAnchor {
+  quote: string;
+  note: string;
+  tags: ExtractedTag[];
+  /** Index in the review's usedWell list, so resolved tags can be matched back. */
+  source: number;
+}
+
+/**
+ * The review's used-well notes, anchored in the frozen text like corrections: the ones whose
+ * quote is not found are dropped and counted (apart from dropped corrections), repeats of the
+ * same span are dropped, and the rest are ordered by where they start.
+ */
+export function preparePraise(text: string, usedWell: ReviewUsedWell[]): { praise: AnchoredPraise[]; dropped: number } {
+  const praise: AnchoredPraise[] = [];
+  let dropped = 0;
+  for (const [source, u] of usedWell.slice(0, MAX_USED_WELL).entries()) {
+    const anchor = anchorWithContext(text, u.quote, u.occurrence);
+    if (!anchor) {
+      dropped += 1;
+      continue;
+    }
+    if (praise.some((p) => p.start === anchor.start && p.end === anchor.end)) continue;
+    praise.push({ ...anchor, quote: u.quote, note: u.note, tags: u.tags, source });
+  }
+  praise.sort((a, b) => a.start - b.start || a.end - b.end);
+  return { praise, dropped };
+}
+
+// ---- Dates for the page ------------------------------------------------------------------------------
+
+/** Today's entry date (YYYY-MM-DD) in the learner's zone. */
+export function todayEntryDate(now: Date = new Date(), timeZone: string = FEED_TIME_ZONE): string {
+  return entryDateFor(now, timeZone);
+}
+
+const TRADITIONAL_MONTHS = ["睦月", "如月", "弥生", "卯月", "皐月", "水無月", "文月", "葉月", "長月", "神無月", "霜月", "師走"];
+const JA_WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** 睦月 … 師走 for 1 … 12; empty string outside that. */
+export function traditionalMonthName(month: number): string {
+  return TRADITIONAL_MONTHS[month - 1] ?? "";
+}
+
+/** 水曜日 (long) or 水 (short) for a YYYY-MM-DD. */
+export function japaneseWeekday(day: string, form: "long" | "short" = "long"): string {
+  const w = JA_WEEKDAYS[new Date(`${day}T12:00:00.000Z`).getUTCDay()];
+  return form === "long" ? `${w}曜日` : w;
+}
+
+/** The Hobonichi header's pieces for a YYYY-MM-DD. */
+export interface PageDate {
+  /** 12月31日 */
+  monthDay: string;
+  /** 木曜日 */
+  weekday: string;
+  /** 木 */
+  weekdayShort: string;
+  /** 2026年 */
+  year: string;
+  /** 師走 */
+  traditional: string;
+  /** Dec 31 */
+  english: string;
+  day: number;
+  /** 0 = Sunday … 6 = Saturday */
+  weekdayIndex: number;
+}
+
+export function pageDate(day: string): PageDate {
+  const [y, m, d] = day.split("-").map(Number);
+  const weekdayIndex = new Date(`${day}T12:00:00.000Z`).getUTCDay();
+  return {
+    monthDay: `${m}月${d}日`,
+    weekday: `${JA_WEEKDAYS[weekdayIndex]}曜日`,
+    weekdayShort: JA_WEEKDAYS[weekdayIndex],
+    year: `${y}年`,
+    traditional: traditionalMonthName(m),
+    english: `${EN_MONTHS[m - 1]} ${d}`,
+    day: d,
+    weekdayIndex,
+  };
+}
+
+/** "2026年12月 · 師走" (withYear) or "12月 · 師走" for a "2026-12" month key. */
+export function jaMonthLabel(key: string, withYear = true): string {
+  const [y, m] = key.split("-").map(Number);
+  return `${withYear ? `${y}年` : ""}${m}月 · ${traditionalMonthName(m)}`;
+}
+
+/** YYYY-MM-DD moved by `n` days (negative goes back). */
+export function shiftDay(day: string, n: number): string {
+  const d = new Date(`${day}T12:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Whole days from `from` to `to` (YYYY-MM-DD each). */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T12:00:00.000Z`) - Date.parse(`${from}T12:00:00.000Z`)) / 86_400_000);
+}
+
+/** "2026-12" moved by `n` months. */
+export function shiftMonth(key: string, n: number): string {
+  const [y, m] = key.split("-").map(Number);
+  const total = y * 12 + (m - 1) + n;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
+}
+
+/** A "YYYY-MM" month key, or null. */
+export function parseMonthKey(raw: unknown): string | null {
+  if (typeof raw !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(raw)) return null;
+  return raw;
+}
+
+/**
+ * The mini calendar's grid for a month: weeks from Monday to Sunday (the Hobonichi week), each
+ * cell a YYYY-MM-DD or null for the days outside the month.
+ */
+export function calendarWeeks(key: string): (string | null)[][] {
+  const [y, m] = key.split("-").map(Number);
+  const first = `${key}-01`;
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const lead = (new Date(`${first}T12:00:00.000Z`).getUTCDay() + 6) % 7; // Monday = 0
+  const cells: (string | null)[] = Array.from({ length: lead }, () => null);
+  for (let d = 1; d <= days; d++) cells.push(`${key}-${String(d).padStart(2, "0")}`);
+  while (cells.length % 7 !== 0) cells.push(null);
+  const weeks: (string | null)[][] = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+  return weeks;
+}
+
+// ---- Resurfacing ("30日前のあなた") ---------------------------------------------------------------
+
+/** The days the foot line looks at first, in order: 30 days back, then 7. After them, the oldest entry. */
+export function resurfaceDays(today: string): string[] {
+  return [shiftDay(today, -30), shiftDay(today, -7)];
+}
+
+/** "30日前のあなた" */
+export function daysAgoLabel(n: number): string {
+  return `${n}日前のあなた`;
+}
+
+/** The sentence the foot line shows: the first of at least a few characters, clipped. Null when none. */
+export function resurfaceSentence(text: string, max = 60): string | null {
+  const s = splitSentences(text).find((x) => [...x.text].length >= 4) ?? splitSentences(text)[0];
+  if (!s) return null;
+  const chars = [...s.text];
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : s.text;
+}
+
+// ---- The rail ------------------------------------------------------------------------------------------
+
+/** Entries per rail page. */
+export const RAIL_PAGE_SIZE = 30;
+/** Longest search string. */
+export const MAX_SEARCH_CHARS = 100;
+
+export interface RailCursor {
+  entryDate: string;
+  createdAt: string;
+  id: string;
+}
+
+/** The rail's keyset cursor: the last row of a page (newest first by entry_date, created_at, id). */
+export function encodeRailCursor(c: { entryDate: string; createdAt: Date | string; id: string }): string {
+  const createdAt = c.createdAt instanceof Date ? c.createdAt.toISOString() : c.createdAt;
+  return `${c.entryDate}_${createdAt}_${c.id}`;
+}
+
+export function decodeRailCursor(raw: unknown): RailCursor | null {
+  if (typeof raw !== "string") return null;
+  const m = /^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)_([0-9a-f-]{36})$/i.exec(raw);
+  if (!m || Number.isNaN(Date.parse(m[2]))) return null;
+  return { entryDate: m[1], createdAt: m[2], id: m[3] };
+}
+
+/** The search box's text, trimmed and capped; null when empty. */
+export function cleanSearch(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const q = raw.trim().slice(0, MAX_SEARCH_CHARS);
+  return q || null;
+}
+
+/** An ILIKE pattern that matches `q` literally anywhere (`%`, `_` and `\` escaped). */
+export function likePattern(q: string): string {
+  return `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+}
+
+export interface RailCounts {
+  /** Corrections that are not dismissed (朱). */
+  corrections: number;
+  /** Praise notes (花丸). */
+  praise: number;
+  /** Self-fixed corrections (直せた). */
+  selfFixed: number;
+}
+
+/** 朱 3 · 花丸 1 · 直せた 1 pieces; `clean` (間違いなし) when a reviewed entry has no corrections. */
+export function railMarks(status: JournalStatus, counts: RailCounts): { shu: number; hanamaru: number; fixed: number; clean: boolean; reviewed: boolean } {
+  const reviewed = status === "hints" || status === "revealed" || status === "closed";
+  return { shu: counts.corrections, hanamaru: counts.praise, fixed: counts.selfFixed, clean: reviewed && counts.corrections === 0, reviewed };
+}
+
+/** Month groups from two pages joined, merging the seam when both sides are the same month. */
+export function mergeMonthGroups<T>(a: MonthGroup<T>[], b: MonthGroup<T>[]): MonthGroup<T>[] {
+  if (a.length === 0) return b;
+  if (b.length === 0) return a;
+  const last = a[a.length - 1];
+  const [first, ...rest] = b;
+  if (last.key !== first.key) return [...a, ...b];
+  return [...a.slice(0, -1), { ...last, entries: [...last.entries, ...first.entries] }, ...rest];
+}
+
+// ---- Margin notes for the page ------------------------------------------------------------------------
+
+const CATEGORY_JA: Record<string, string> = {
+  particle: "助詞",
+  conjugation: "活用",
+  "word-choice": "言葉選び",
+  "word-order": "語順",
+  "missing-word": "抜け",
+  "extra-word": "余計な言葉",
+  kanji: "漢字",
+  "kana-spelling": "かな",
+  register: "丁寧さ",
+  gap: "言えなかったこと",
+  "kanji-recall": "思い出せない漢字",
+  other: "その他",
+};
+
+/** "活用 · conjugation"; an open-vocabulary category shows its English alone. */
+export function categoryLabelJa(category: string): string {
+  const ja = CATEGORY_JA[category];
+  return ja ? `${ja} · ${categoryLabel(category)}` : categoryLabel(category);
+}
+
+/** The fix side of a correction: only ever sent to the page once the correction is settled. */
+export interface CorrectionReveal {
+  fix: string;
+  fixReading: string | null;
+  explanation: string;
+  tags: { text: string; linked: boolean }[];
+  queueable: boolean;
+}
+
+/** A correction as the page's margin gets it. `reveal` is null while it is open: no fix leaks into a hint. */
+export interface MarginCorrection {
+  kind: "correction";
+  id: string;
+  position: number;
+  quote: string;
+  start: number;
+  end: number;
+  severity: JournalSeverity;
+  category: string;
+  categoryLabel: string;
+  hint: string;
+  outcome: CorrectionOutcome;
+  attempt: string | null;
+  confidence: CorrectionConfidence | null;
+  reveal: CorrectionReveal | null;
+}
+
+/** A praise note (花丸) as the page gets it; start/end null for an orphan. */
+export interface MarginPraise {
+  kind: "praise";
+  id: string;
+  quote: string;
+  start: number | null;
+  end: number | null;
+  body: string;
+  tags: { text: string; linked: boolean }[];
+}
+
+export type MarginNote = MarginCorrection | MarginPraise;
+
+const chipsOf = (tags: QuestionTag[] | null | undefined) => (tags ?? []).map((t) => ({ text: t.text, linked: !!t.itemId }));
+
+/** Picks the page's fields by name, so a new column never leaks, and the fix only once settled. */
+export function toMarginCorrection(c: {
+  id: string;
+  position: number;
+  quote: string;
+  start: number;
+  end: number;
+  severity: JournalSeverity;
+  category: string;
+  hint: string;
+  outcome: CorrectionOutcome;
+  attempt: string | null;
+  confidence: CorrectionConfidence | null;
+  fix: string;
+  fixReading: string | null;
+  explanation: string;
+  tags: QuestionTag[];
+}): MarginCorrection {
+  return {
+    kind: "correction",
+    id: c.id,
+    position: c.position,
+    quote: c.quote,
+    start: c.start,
+    end: c.end,
+    severity: c.severity,
+    category: c.category,
+    categoryLabel: categoryLabelJa(c.category),
+    hint: c.hint,
+    outcome: c.outcome,
+    attempt: c.attempt,
+    confidence: c.confidence,
+    reveal:
+      c.outcome === "open"
+        ? null
+        : { fix: c.fix, fixReading: c.fixReading, explanation: c.explanation, tags: chipsOf(c.tags), queueable: isQueueable(c) },
+  };
+}
+
+/**
+ * A stored note's span in the (frozen) text: its offsets when they still hold its quote, else
+ * found again from quote + context, else null (shown as an orphan at the end).
+ */
+export function resolveNoteAnchor(
+  text: string,
+  n: { quote: string; prefix: string; suffix: string; start: number | null; end: number | null },
+): { start: number; end: number } | null {
+  if (n.start !== null && n.end !== null && n.end > n.start && text.slice(n.start, n.end) === n.quote) return { start: n.start, end: n.end };
+  const found = findByContext(text, n.quote, n.prefix, n.suffix);
+  return found ? { start: found.start, end: found.end } : null;
+}
+
+export function toMarginPraise(
+  text: string,
+  n: { id: string; quote: string; prefix: string; suffix: string; start: number | null; end: number | null; body: string; tags: QuestionTag[] },
+): MarginPraise {
+  const at = resolveNoteAnchor(text, n);
+  return { kind: "praise", id: n.id, quote: n.quote, start: at?.start ?? null, end: at?.end ?? null, body: n.body, tags: chipsOf(n.tags) };
+}
+
+/** Reading order: by where the span starts (orphans last), corrections before praise on a tie. */
+export function orderMarginNotes(notes: MarginNote[]): MarginNote[] {
+  const key = (n: MarginNote) => (n.start === null ? Number.MAX_SAFE_INTEGER : n.start);
+  return [...notes].sort((a, b) => key(a) - key(b) || (a.kind === b.kind ? 0 : a.kind === "correction" ? -1 : 1));
+}
+
+export interface MarkSpan {
+  id: string;
+  start: number;
+  end: number;
+  mark: "error" | "unnatural" | "praise";
+}
+
+export interface MarkSegment {
+  text: string;
+  start: number;
+  end: number;
+  /** Notes covering this stretch, corrections first; empty for plain text. */
+  ids: string[];
+  /** The strongest mark among them (error > unnatural > praise), or null for plain text. */
+  mark: MarkSpan["mark"] | null;
+}
+
+/** The text cut at every note boundary (corrections and praise), each piece with its strongest mark. */
+export function markSegments(text: string, spans: MarkSpan[]): MarkSegment[] {
+  const rank = { error: 0, unnatural: 1, praise: 2 } as const;
+  const sorted = [...spans].sort((a, b) => rank[a.mark] - rank[b.mark]);
+  // segmentText only knows two severities; carry the mark through the id order instead.
+  const byId = new Map(sorted.map((s) => [s.id, s]));
+  return segmentText(
+    text,
+    sorted.map((s) => ({ id: s.id, start: s.start, end: s.end, severity: s.mark === "error" ? "error" : "unnatural" })),
+  ).map((seg) => {
+    const ids = [...seg.ids].sort((a, b) => rank[byId.get(a)!.mark] - rank[byId.get(b)!.mark]);
+    return { text: seg.text, start: seg.start, end: seg.end, ids, mark: ids.length === 0 ? null : byId.get(ids[0])!.mark };
+  });
+}
+
+/** The page's count line pieces: 朱 (corrections not dismissed), 花丸 (praise), 直せた (self-fixed). */
+export function pageCounts(corrections: { outcome: CorrectionOutcome; severity: JournalSeverity }[], praise: number): { shu: number; hanamaru: number; fixed: number } {
+  const c = countCorrections(corrections);
+  return { shu: c.total, hanamaru: praise, fixed: c.selfFixed };
+}
+
+// ---- Per-note recheck prompt -------------------------------------------------------------------------
+
+export interface RecheckNote {
+  position: number;
+  quote: string;
+  start: number;
+  end: number;
+  fix: string;
+  explanation: string;
+  attempt: string;
+}
+
+/**
+ * The user message for a per-note `recheck`: each correction with his attempt and its sentence
+ * before and after the attempt. `revised` (the whole entry with every attempt applied) is sent
+ * only on the check that settles the last open correction, which is when the model is asked for
+ * errors the attempts introduced.
+ */
+export function recheckUserMessage(original: string, notes: RecheckNote[], revised: string | null): string {
+  const list = notes
+    .map((n) => {
+      const ctx = attemptInContext(original, n, n.attempt);
+      return [
+        `${n.position}. "${n.quote}" → ${n.fix ? `"${n.fix}"` : "(delete)"}. ${n.explanation}`,
+        `   his attempt: ${n.attempt ? `"${n.attempt}"` : "(he deleted the words)"}`,
+        `   sentence before: ${ctx.before}`,
+        `   sentence with his attempt: ${ctx.after}`,
+      ].join("\n");
+    })
+    .join("\n");
+  return [
+    `<original>\n${original}\n</original>`,
+    `<corrections>\n${list}\n</corrections>`,
+    ...(revised !== null ? [`<revised>\n${revised}\n</revised>`] : []),
+  ].join("\n\n");
 }

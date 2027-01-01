@@ -263,6 +263,14 @@ DB access in `lib/journal.ts`, the `transcribe`, `review` and `recheck` calls in
 review runs. Words circled on paper (kana for a kanji he couldn't recall) come back as
 `kanji-recall` corrections. See `docs/plans/10-journal.md`.
 
+Journal v2 (`docs/plans/11-journal-v2.md`, phase A) adds per-note attempts: each correction
+takes his fix on its own (`journal_corrections.attempt`, `confidence`), `recheck` judges any
+subset, and `revised_text` is derived from the attempts. The review (`journal-review-v2`)
+also returns an overall comment (`journal_entries.overall`) and anchors what was used well,
+stored as margin notes in `journal_notes` (kind `praise`; the `used_well` jsonb is still
+written as a mirror for the report and the connector). `npm run db:push` is additive: three
+columns and the `journal_notes` table.
+
 ## Feedback inbox
 
 At the end of a study conversation the claude.ai chat compiles a feedback handoff (sessions

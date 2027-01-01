@@ -41,6 +41,9 @@ import type {
   TranscriptFlag,
   RevisionNote,
   JournalUsedWell,
+  CorrectionConfidence,
+  JournalNoteKind,
+  JournalNoteAuthor,
   OutputCardOrigin,
   OutputCardStatus,
 } from "@/lib/types";
@@ -466,7 +469,10 @@ export const journalEntries = pgTable(
     naturalReading: text("natural_reading"), // all kana, for lib/furigana.ts
     gloss: text("gloss"),
     naturalNotes: text("natural_notes"), // what the natural version had to use above N4
+    // Legacy (plan 10): praise now lives in journal_notes (kind `praise`). Still written as a
+    // mirror so the report and the connector keep reading it; evidence prefers the notes.
     usedWell: jsonb("used_well").$type<JournalUsedWell[]>().notNull().default([]),
+    overall: text("overall"), // the teacher's 一言 from review (journal-review-v2), null before
     // Corrections the review returned whose quote did not anchor in original_text (discarded).
     droppedCorrections: integer("dropped_corrections").notNull().default(0),
     minutes: integer("minutes"),
@@ -508,6 +514,8 @@ export const journalCorrections = pgTable(
     tags: jsonb("tags").$type<QuestionTag[]>().notNull().default([]),
     source: text("source").$type<CorrectionSource>().notNull().default("ai"),
     outcome: text("outcome").$type<CorrectionOutcome>().notNull().default("open"),
+    attempt: text("attempt"), // his per-note try (plan 11): the replacement he wrote for `quote`
+    confidence: text("confidence").$type<CorrectionConfidence>(), // optional tap before a reveal
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -515,6 +523,36 @@ export const journalCorrections = pgTable(
 );
 
 export type JournalCorrectionRow = typeof journalCorrections.$inferSelect;
+
+// Margin notes that are not corrections (docs/plans/11-journal-v2.md, "Margin notes"): praise
+// from the review (phase A), the learner's notes and questions (B), answers saved from chat
+// (C). Anchored to original_text by quote + prefix/suffix context, with offsets derived when
+// stored (lib/journal-core.ts anchorWithContext); start/end are null for an unanchored note.
+export const journalNotes = pgTable(
+  "journal_notes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    entryId: uuid("entry_id")
+      .notNull()
+      .references(() => journalEntries.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<JournalNoteKind>().notNull(),
+    author: text("author").$type<JournalNoteAuthor>().notNull(),
+    quote: text("quote").notNull().default(""),
+    prefix: text("prefix").notNull().default(""),
+    suffix: text("suffix").notNull().default(""),
+    start: integer("start"),
+    end: integer("end"),
+    body: text("body").notNull().default(""),
+    tags: jsonb("tags").$type<QuestionTag[]>().notNull().default([]),
+    threadId: uuid("thread_id"), // a question's chat thread (phase C)
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("journal_notes_entry").on(t.entryId)],
+);
+
+export type JournalNoteRow = typeof journalNotes.$inferSelect;
 
 // Output cards (docs/plans/10-journal.md, phase 3): production cards, English prompt and hint
 // on the front, Japanese and its reading on the back. Made by hand from the Hub (first feeder:

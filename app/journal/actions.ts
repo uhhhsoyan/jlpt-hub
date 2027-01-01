@@ -4,35 +4,59 @@ import { revalidatePath } from "next/cache";
 import { requireActionSession } from "@/lib/auth";
 import { DEFAULT_MODEL } from "@/lib/models";
 import {
+  applyChecks,
   applyRecheck,
+  autosaveDraft as storeAutosave,
   closeEntry,
   createDraft,
   createHandwrittenDraft,
   deleteEntry,
+  ensureTodayDraft,
   getCorrection,
   getEntry,
   getEntryRow,
-  revealAll,
+  getNote,
+  listRail,
+  monthCalendar as loadMonthCalendar,
+  revealAll as storeRevealAll,
+  revealCorrection as storeRevealCorrection,
+  saveAttempt,
   saveDraft,
   saveRevision,
   saveTranscriptEdit,
   setCorrectionOutcome,
+  setNoteResolved,
   storeReview,
   storeTranscript,
+  type AutosaveOutcome,
+  type CalendarMonth,
   type DraftInput,
+  type RailPage,
 } from "@/lib/journal";
 import {
+  applyAttempts,
   assertTransition,
+  canDismissCorrection,
   canTranscribe,
+  canWorkOnCorrection,
   circledWords,
+  cleanAttempt,
+  cleanSearch,
+  decodeRailCursor,
+  isConfidence,
   isQueueable,
+  isUnchangedAttempt,
   isUnchangedRevision,
+  MAX_ATTEMPT_CHARS,
   MAX_ENTRY_CHARS,
   MAX_INTENT_CHARS,
+  parseMonthKey,
   prepareCorrections,
+  preparePraise,
   recheckOutcomes,
 } from "@/lib/journal-core";
-import { recheck, review, reviewPromptVersion, transcribe, type ReviewOptions } from "@/lib/journal-feedback";
+import type { CorrectionConfidence } from "@/lib/types";
+import { recheck, recheckRevision, review, reviewPromptVersion, transcribe, type ReviewOptions } from "@/lib/journal-feedback";
 import { loadImageAsBase64 } from "@/lib/image-fetch";
 import { resolveTags } from "@/lib/resolve-items";
 import { deleteStoredFiles } from "@/lib/storage";
@@ -127,6 +151,7 @@ export async function getJournalFeedback(id: string | null, fields: DraftFields)
 async function runReview(entryId: string, input: DraftInput, options: ReviewOptions = {}): Promise<void> {
   const result = await review(input.text, input.intent, options);
   const prepared = prepareCorrections(input.text, result.corrections);
+  const praise = preparePraise(input.text, result.usedWell);
   // One resolveTags call for every correction and used-well tag, re-sliced in order.
   const allTags = [...prepared.corrections.flatMap((c) => c.tags), ...result.usedWell.flatMap((u) => u.tags)];
   const resolved = await resolveTags(allTags);
@@ -136,14 +161,22 @@ async function runReview(entryId: string, input: DraftInput, options: ReviewOpti
     cursor += n;
     return out;
   };
+  const corrections = prepared.corrections.map((c) => ({ ...c, tags: take(c.tags.length) }));
+  const usedWell = result.usedWell.map((u) => ({ quote: u.quote.trim(), note: u.note, tags: take(u.tags.length) }));
   await storeReview(entryId, input.text, {
-    corrections: prepared.corrections.map((c) => ({ ...c, tags: take(c.tags.length) })),
+    corrections,
     dropped: prepared.dropped,
     naturalText: result.naturalText,
     naturalReading: result.naturalReading,
     gloss: result.gloss,
     naturalNotes: result.naturalNotes,
-    usedWell: result.usedWell.map((u) => ({ quote: u.quote, note: u.note, tags: take(u.tags.length) })),
+    // The jsonb mirror keeps every used-well note (the report counts their tags); the praise notes only the anchored ones.
+    usedWell,
+    overall: result.overall,
+    praise: praise.praise.map(({ source, tags: _tags, ...p }) => {
+      void _tags;
+      return { ...p, tags: usedWell[source]?.tags ?? [] };
+    }),
     model: DEFAULT_MODEL,
     promptVersion: reviewPromptVersion(options),
   });
@@ -279,7 +312,7 @@ export async function checkJournalFixes(id: string, revisedRaw: string): Promise
       return { ok: true };
     }
 
-    const result = await recheck(
+    const result = await recheckRevision(
       entry.originalText,
       open.map((c) => ({ position: c.position, quote: c.quote, fix: c.fix, explanation: c.explanation })),
       revised,
@@ -300,7 +333,7 @@ export async function revealJournalEntry(id: string): Promise<ActionResult> {
     const entry = await getEntryRow(id);
     if (!entry) return { ok: false, error: "That entry no longer exists." };
     assertTransition(entry.status, "revealed", entry.medium);
-    await revealAll(id);
+    await storeRevealAll(id);
     revalidateEntry(id);
     return { ok: true };
   } catch (e) {
@@ -378,6 +411,251 @@ export async function deleteJournalEntry(id: string): Promise<ActionResult> {
     revalidatePath("/journal");
     revalidatePath("/");
     return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+// ==== Journal v2 (docs/plans/11-journal-v2.md, phase A): the page ==================================
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isId = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+
+export type TodayResult = { ok: true; id: string; created: boolean } | { ok: false; error: string };
+
+/** The blank page's first keystroke: today's typed draft, created when there is none. */
+export async function ensureTodayEntry(): Promise<TodayResult> {
+  await requireActionSession();
+  try {
+    const r = await ensureTodayDraft();
+    if (r.created) revalidatePath("/journal");
+    return { ok: true, ...r };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+export type AutosaveResult = { ok: true; outcome: Exclude<AutosaveOutcome, "not_draft"> } | { ok: false; error: string };
+
+/** Length checks for a draft; empty text is allowed (he may have deleted everything). */
+function draftInput(text: unknown, intent: unknown): DraftInput | string {
+  const t = (typeof text === "string" ? text : "").replace(/\r\n/g, "\n");
+  const i = (typeof intent === "string" ? intent : "").trim() || null;
+  if (t.length > MAX_ENTRY_CHARS) return `Keep an entry under ${MAX_ENTRY_CHARS} characters (this one is ${t.length}).`;
+  if (i && i.length > MAX_INTENT_CHARS) return `Keep the intent under ${MAX_INTENT_CHARS} characters.`;
+  return { text: t, intent: i };
+}
+
+/**
+ * Autosave (the client debounces: 1.5 s idle, on blur, before a review). Idempotent: the same
+ * text again writes nothing. The text is stored as typed (line breaks kept, no trim), so the
+ * caret never jumps when the page reloads it.
+ */
+export async function autosaveDraft(id: string, text: string, intent: string | null): Promise<AutosaveResult> {
+  await requireActionSession();
+  if (!isId(id)) return { ok: false, error: "That entry doesn't exist." };
+  const input = draftInput(text, intent);
+  if (typeof input === "string") return { ok: false, error: input };
+  try {
+    const outcome = await storeAutosave(id, input);
+    if (outcome === "not_draft") return { ok: false, error: "This page has already been read. Reload it." };
+    return { ok: true, outcome };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/**
+ * 先生に読んでもらう: saves the latest text when it is passed, then runs `review` on the stored
+ * draft. A failed call leaves the draft as it was, so the page can retry.
+ */
+export async function requestReview(id: string, fields?: { text: string; intent: string | null }): Promise<ActionResult> {
+  await requireActionSession();
+  if (!isId(id)) return { ok: false, error: "That entry doesn't exist." };
+  try {
+    if (fields) {
+      const input = draftInput(fields.text, fields.intent);
+      if (typeof input === "string") return { ok: false, error: input };
+      if ((await storeAutosave(id, input)) === "not_draft") return { ok: false, error: "This page has already been read. Reload it." };
+    }
+    const entry = await getEntryRow(id);
+    if (!entry) return { ok: false, error: "That entry no longer exists." };
+    if (entry.medium !== "typed" || entry.status !== "draft") return { ok: false, error: "This page has already been read. Reload it." };
+    const input = cleanDraft({ text: entry.originalText, intent: entry.intent });
+    if (typeof input === "string") return { ok: false, error: input };
+    await runReview(id, input);
+    revalidateEntry(id);
+    return { ok: true };
+  } catch (e) {
+    revalidatePath(`/journal/${id}`);
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/** Loads a correction and checks it belongs to the entry. */
+async function correctionOf(id: string, correctionId: string) {
+  if (!isId(id) || !isId(correctionId)) return null;
+  const c = await getCorrection(correctionId);
+  return c && c.entryId === id ? c : null;
+}
+
+/** Saves his attempt at one correction (and the optional confidence tap). No model call. */
+export async function attemptCorrection(id: string, correctionId: string, attempt: string, confidence?: CorrectionConfidence | null): Promise<ActionResult> {
+  await requireActionSession();
+  const text = cleanAttempt(attempt);
+  if (text.length > MAX_ATTEMPT_CHARS) return { ok: false, error: `Keep a fix under ${MAX_ATTEMPT_CHARS} characters.` };
+  if (confidence !== undefined && confidence !== null && !isConfidence(confidence)) return { ok: false, error: "Unknown confidence." };
+  try {
+    const [entry, c] = await Promise.all([getEntryRow(id), correctionOf(id, correctionId)]);
+    if (!entry || !c) return { ok: false, error: "That note no longer exists. Reload the page." };
+    if (!canWorkOnCorrection(entry.status, c.outcome)) return { ok: false, error: "This note is already settled. Reload the page." };
+    if (!(await saveAttempt(correctionId, text, confidence))) return { ok: false, error: "This note is already settled. Reload the page." };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+export type CheckResult = { ok: true; outcomes: { id: string; outcome: "self-fixed" | "revealed" }[] } | { ok: false; error: string };
+
+/**
+ * 確かめる: runs `recheck` on the saved attempts of these open corrections (one note, or several
+ * at once). An attempt that is the quote again is revealed without a model call. revised_text
+ * is re-derived from every attempt each time; revision_notes only on the check that settles the
+ * last open correction. A failed call changes nothing.
+ */
+export async function checkCorrections(id: string, correctionIds: string[]): Promise<CheckResult> {
+  await requireActionSession();
+  if (!isId(id) || !Array.isArray(correctionIds) || correctionIds.length === 0 || !correctionIds.every(isId)) {
+    return { ok: false, error: "Nothing to check." };
+  }
+  try {
+    const found = await getEntry(id);
+    if (!found) return { ok: false, error: "That entry no longer exists." };
+    const { entry, corrections } = found;
+    if (entry.status !== "hints") return { ok: false, error: "This entry is already revealed. Reload the page." };
+    const asked = new Set(correctionIds);
+    const targets = corrections.filter((c) => asked.has(c.id) && c.outcome === "open");
+    if (targets.length === 0) return { ok: false, error: "Those notes are already settled. Reload the page." };
+    if (targets.some((c) => c.attempt === null)) return { ok: false, error: "Write your fix in the note first." };
+
+    const open = corrections.filter((c) => c.outcome === "open");
+    const final = open.every((c) => asked.has(c.id));
+    const revisedText = applyAttempts(entry.originalText, corrections);
+    const toAsk = targets.filter((c) => !isUnchangedAttempt(c.quote, c.attempt ?? ""));
+    const result =
+      toAsk.length === 0
+        ? { verdicts: [], newErrors: [] }
+        : await recheck(
+            entry.originalText,
+            toAsk.map((c) => ({ position: c.position, quote: c.quote, start: c.start, end: c.end, fix: c.fix, explanation: c.explanation, attempt: c.attempt ?? "" })),
+            final ? revisedText : null,
+          );
+    const outcomes = recheckOutcomes(targets, result.verdicts);
+    await applyChecks(id, { outcomes, revisedText, revisionNotes: final ? result.newErrors : null });
+    revalidateEntry(id);
+    return { ok: true, outcomes: [...outcomes].map(([cid, outcome]) => ({ id: cid, outcome })) };
+  } catch (e) {
+    revalidatePath(`/journal/${id}`);
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/** 答えを見る on one note. */
+export async function revealCorrection(id: string, correctionId: string): Promise<ActionResult> {
+  await requireActionSession();
+  try {
+    const [entry, c] = await Promise.all([getEntryRow(id), correctionOf(id, correctionId)]);
+    if (!entry || !c) return { ok: false, error: "That note no longer exists. Reload the page." };
+    if (!canWorkOnCorrection(entry.status, c.outcome)) return { ok: false, error: "This note is already settled. Reload the page." };
+    await storeRevealCorrection(id, correctionId);
+    revalidateEntry(id);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/** "Reveal all": every open correction revealed and the entry moves to `revealed`. */
+export async function revealAll(id: string): Promise<ActionResult> {
+  await requireActionSession();
+  try {
+    const entry = isId(id) ? await getEntryRow(id) : null;
+    if (!entry) return { ok: false, error: "That entry no longer exists." };
+    assertTransition(entry.status, "revealed", entry.medium);
+    await storeRevealAll(id);
+    revalidateEntry(id);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+async function setDismissed(id: string, correctionId: string, dismissed: boolean): Promise<ActionResult> {
+  try {
+    const [entry, c] = await Promise.all([getEntryRow(id), correctionOf(id, correctionId)]);
+    if (!entry || !c) return { ok: false, error: "That note no longer exists. Reload the page." };
+    if (!canDismissCorrection(entry.status, c.outcome)) {
+      return { ok: false, error: entry.status === "closed" ? "This entry is closed." : "See the answer first." };
+    }
+    if (dismissed === (c.outcome === "dismissed")) return { ok: true };
+    await setCorrectionOutcome(correctionId, dismissed ? "dismissed" : "revealed");
+    revalidateEntry(id);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+/** 間違いじゃない: the reviewer was wrong. Kept, collapsed, out of every count and the evidence. */
+export async function dismissCorrection(id: string, correctionId: string): Promise<ActionResult> {
+  await requireActionSession();
+  return setDismissed(id, correctionId, true);
+}
+
+/** Undo 間違いじゃない (back to revealed). */
+export async function undismissCorrection(id: string, correctionId: string): Promise<ActionResult> {
+  await requireActionSession();
+  return setDismissed(id, correctionId, false);
+}
+
+/** Resolve a margin note (or undo it). */
+export async function resolveNote(noteId: string, resolved = true): Promise<ActionResult> {
+  await requireActionSession();
+  try {
+    const note = isId(noteId) ? await getNote(noteId) : null;
+    if (!note) return { ok: false, error: "That note no longer exists." };
+    const entryId = await setNoteResolved(noteId, resolved);
+    if (entryId) revalidateEntry(entryId);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+export type RailResult = ({ ok: true } & RailPage) | { ok: false; error: string };
+
+/** One page of the archive rail (newest first), optionally filtered by the search box. */
+export async function listEntriesForRail(opts: { cursor?: string | null; q?: string | null } = {}): Promise<RailResult> {
+  await requireActionSession();
+  const cursor = opts.cursor ? decodeRailCursor(opts.cursor) : null;
+  if (opts.cursor && !cursor) return { ok: false, error: "Bad page cursor. Reload the page." };
+  try {
+    return { ok: true, ...(await listRail({ cursor, q: cleanSearch(opts.q) })) };
+  } catch (e) {
+    return { ok: false, error: humanize(e) };
+  }
+}
+
+export type CalendarResult = ({ ok: true } & CalendarMonth) | { ok: false; error: string };
+
+/** The mini calendar's filled days for a "YYYY-MM" month. */
+export async function monthCalendar(yyyymm: string): Promise<CalendarResult> {
+  await requireActionSession();
+  const key = parseMonthKey(yyyymm);
+  if (!key) return { ok: false, error: "Bad month." };
+  try {
+    return { ok: true, ...(await loadMonthCalendar(key)) };
   } catch (e) {
     return { ok: false, error: humanize(e) };
   }

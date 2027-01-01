@@ -1,29 +1,46 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import { and, asc, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, lte, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import {
   journalCorrections,
   journalEntries,
+  journalNotes,
   observations,
   type JournalCorrectionRow,
   type JournalEntryRow,
+  type JournalNoteRow,
 } from "@/lib/db/schema";
 import {
   buildJournalEvidence,
   countCorrections,
+  daysBetween,
+  encodeRailCursor,
   entryDateFor,
   entryListText,
   firstLine,
+  groupByMonth,
   isOnFeed,
   journalStats,
+  likePattern,
+  monthKey,
+  RAIL_PAGE_SIZE,
+  railMarks,
+  resurfaceDays,
+  resurfaceSentence,
+  shiftMonth,
+  statusAfterReview,
+  type AnchoredPraise,
   type Anchored,
   type CorrectionCounts,
   type JournalStats,
+  type MonthGroup,
+  type RailCursor,
 } from "@/lib/journal-core";
 import { deleteStoredFiles } from "@/lib/storage";
 import type {
+  CorrectionConfidence,
   CorrectionOutcome,
   JournalMedium,
   PracticeSurface,
@@ -291,23 +308,36 @@ export interface StoredReview {
   naturalReading: string;
   gloss: string;
   naturalNotes: string;
+  /** Legacy mirror of the praise (the report and the connector read it); evidence prefers `praise`. */
   usedWell: JournalUsedWell[];
+  /** The teacher's 一言 (journal-review-v2); null from the connector's log_journal_entry. */
+  overall?: string | null;
+  /** The used-well notes, anchored, tags resolved: stored as journal_notes kind `praise`. */
+  praise?: StoredPraise[];
   model: string;
   promptVersion: string;
 }
 
+/** A praise note ready to store: anchored with context, tags resolved. */
+export type StoredPraise = Omit<AnchoredPraise, "tags" | "source"> & { tags: QuestionTag[] };
+
 /**
- * Stores a review in one transaction: clears any earlier corrections, inserts the new ones and
- * moves the entry to `hints`, freezing `originalText` (the exact text the review anchored in).
+ * Stores a review in one transaction: clears any earlier corrections and AI praise notes,
+ * inserts the new ones and moves the entry to `hints` (or straight to `revealed` when there is
+ * nothing to find), freezing `originalText` (the exact text the review anchored in).
  */
 export async function storeReview(id: string, originalText: string, review: StoredReview): Promise<void> {
   const db = getDb();
   const now = new Date();
   const clear = db.delete(journalCorrections).where(eq(journalCorrections.entryId, id));
+  const clearPraise = db
+    .delete(journalNotes)
+    .where(and(eq(journalNotes.entryId, id), eq(journalNotes.kind, "praise"), eq(journalNotes.author, "ai")));
   const update = db
     .update(journalEntries)
     .set({
-      status: "hints",
+      status: statusAfterReview(review.corrections.length),
+      overall: review.overall?.trim() || null,
       originalText,
       naturalText: review.naturalText,
       naturalReading: review.naturalReading || null,
@@ -322,12 +352,28 @@ export async function storeReview(id: string, originalText: string, review: Stor
       updatedAt: now,
     })
     .where(eq(journalEntries.id, id));
-  if (review.corrections.length === 0) {
-    await db.batch([clear, update]);
-    return;
-  }
-  const insert = db.insert(journalCorrections).values(correctionValues(id, review.corrections));
-  await db.batch([clear, insert, update]);
+  const praise = review.praise ?? [];
+  const inserts = [
+    ...(review.corrections.length > 0 ? [db.insert(journalCorrections).values(correctionValues(id, review.corrections))] : []),
+    ...(praise.length > 0 ? [db.insert(journalNotes).values(praiseValues(id, praise))] : []),
+  ];
+  await db.batch([clear, clearPraise, ...inserts, update]);
+}
+
+/** journal_notes rows for a review's praise. */
+function praiseValues(entryId: string, praise: StoredPraise[]) {
+  return praise.map((p) => ({
+    entryId,
+    kind: "praise" as const,
+    author: "ai" as const,
+    quote: p.quote,
+    prefix: p.prefix,
+    suffix: p.suffix,
+    start: p.start,
+    end: p.end,
+    body: p.note,
+    tags: p.tags,
+  }));
 }
 
 /** journal_corrections rows for an entry, shared by storeReview and createReviewedEntry. */
@@ -388,6 +434,7 @@ export async function createReviewedEntry(input: ReviewedEntryInput): Promise<st
     gloss: review.gloss || null,
     naturalNotes: review.naturalNotes || null,
     usedWell: review.usedWell,
+    overall: review.overall?.trim() || null,
     droppedCorrections: review.dropped,
     minutes: input.minutes,
     surface: input.surface,
@@ -476,7 +523,8 @@ export async function closeEntry(id: string, now: Date = new Date()): Promise<Cl
   const found = await getEntry(id);
   if (!found || (found.entry.status !== "revealed" && found.entry.status !== "closed")) return { closed: false, evidence: 0 };
   const { entry, corrections } = found;
-  const rows = buildJournalEvidence(entry, corrections);
+  const notes = await getDb().select({ kind: journalNotes.kind, tags: journalNotes.tags }).from(journalNotes).where(eq(journalNotes.entryId, id));
+  const rows = buildJournalEvidence(entry, corrections, notes);
   const db = getDb();
   const clear = db.delete(observations).where(journalEvidenceOf(id));
   const update = db
@@ -506,4 +554,331 @@ export async function deleteEntry(id: string): Promise<boolean> {
   await deleteStoredFiles(row.imagePaths);
   await rm(path.join(process.cwd(), "public", "journal", id), { recursive: true, force: true }).catch(() => {});
   return true;
+}
+
+// ==== Journal v2 (docs/plans/11-journal-v2.md, phase A) ==========================================
+
+export interface JournalEntryPage extends JournalEntryWithCorrections {
+  notes: JournalNoteRow[];
+}
+
+/** An entry with its corrections (position order) and margin notes (creation order): the page's data. */
+export async function getEntryPage(id: string): Promise<JournalEntryPage | null> {
+  const db = getDb();
+  const [found, notes] = await Promise.all([
+    getEntry(id),
+    db.select().from(journalNotes).where(eq(journalNotes.entryId, id)).orderBy(asc(journalNotes.createdAt)),
+  ]);
+  return found ? { ...found, notes } : null;
+}
+
+/** The newest entry dated `day`, any status or medium: what /journal shows. */
+export async function findEntryForDay(day: string): Promise<JournalEntryRow | null> {
+  const [row] = await getDb()
+    .select()
+    .from(journalEntries)
+    .where(eq(journalEntries.entryDate, day))
+    .orderBy(desc(journalEntries.createdAt), desc(journalEntries.id))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * Today's typed draft, created empty when there is none. The blank page calls this on the
+ * first keystroke, so opening /journal never leaves an empty row behind.
+ */
+export async function ensureTodayDraft(now: Date = new Date()): Promise<{ id: string; created: boolean }> {
+  const day = entryDateFor(now);
+  const db = getDb();
+  const [existing] = await db
+    .select({ id: journalEntries.id })
+    .from(journalEntries)
+    .where(and(eq(journalEntries.entryDate, day), eq(journalEntries.status, "draft"), eq(journalEntries.medium, "typed")))
+    .orderBy(desc(journalEntries.createdAt))
+    .limit(1);
+  if (existing) return { id: existing.id, created: false };
+  const id = await createDraft({ text: "", intent: null }, now);
+  return { id, created: true };
+}
+
+export type AutosaveOutcome = "saved" | "unchanged" | "not_draft";
+
+/**
+ * Autosave: writes a typed draft's text and intent only when they differ from what is stored,
+ * so repeating the same save is a no-op. `not_draft` when the entry is gone, handwritten, or
+ * already reviewed (a stale tab).
+ */
+export async function autosaveDraft(id: string, input: DraftInput): Promise<AutosaveOutcome> {
+  const db = getDb();
+  const changed = await db
+    .update(journalEntries)
+    .set({ originalText: input.text, intent: input.intent, updatedAt: new Date() })
+    .where(
+      and(
+        eq(journalEntries.id, id),
+        eq(journalEntries.status, "draft"),
+        eq(journalEntries.medium, "typed"),
+        or(ne(journalEntries.originalText, input.text), sql`${journalEntries.intent} is distinct from ${input.intent}`),
+      ),
+    )
+    .returning({ id: journalEntries.id });
+  if (changed.length > 0) return "saved";
+  const [row] = await db.select({ status: journalEntries.status, medium: journalEntries.medium }).from(journalEntries).where(eq(journalEntries.id, id));
+  return row && row.status === "draft" && row.medium === "typed" ? "unchanged" : "not_draft";
+}
+
+/** Saves his attempt (and optional confidence) on an open correction. False when it is no longer open. */
+export async function saveAttempt(correctionId: string, attempt: string, confidence: CorrectionConfidence | null | undefined): Promise<boolean> {
+  const rows = await getDb()
+    .update(journalCorrections)
+    .set({ attempt, ...(confidence !== undefined ? { confidence } : {}), updatedAt: new Date() })
+    .where(and(eq(journalCorrections.id, correctionId), eq(journalCorrections.outcome, "open")))
+    .returning({ id: journalCorrections.id });
+  return rows.length > 0;
+}
+
+/**
+ * The v2 status rule in SQL (lib/journal-core.ts statusAfterSettling): `hints` → `revealed`
+ * once no correction is open. Run as the last statement of a batch, so it sees the batch's
+ * own outcome changes.
+ */
+function settleStatus(id: string, now: Date) {
+  return getDb()
+    .update(journalEntries)
+    .set({ status: "revealed", updatedAt: now })
+    .where(
+      and(
+        eq(journalEntries.id, id),
+        eq(journalEntries.status, "hints"),
+        sql`not exists (select 1 from ${journalCorrections} where ${journalCorrections.entryId} = ${id} and ${journalCorrections.outcome} = 'open')`,
+      ),
+    );
+}
+
+export interface CheckApplied {
+  /** The outcome per correction checked; only ones still open change. */
+  outcomes: Map<string, "self-fixed" | "revealed">;
+  /** revised_text derived from every attempt (applyAttempts), or null when none. */
+  revisedText: string | null;
+  /** Errors the attempts introduced; null leaves the stored notes as they are (not the final check). */
+  revisionNotes: RevisionNote[] | null;
+}
+
+/** Applies a per-note recheck in one transaction: outcomes, revised_text (and notes), then the status rule. */
+export async function applyChecks(id: string, result: CheckApplied): Promise<void> {
+  const db = getDb();
+  const now = new Date();
+  const ids = (o: "self-fixed" | "revealed") => [...result.outcomes].filter(([, v]) => v === o).map(([cid]) => cid);
+  const mark = (o: "self-fixed" | "revealed", list: string[]) =>
+    db
+      .update(journalCorrections)
+      .set({ outcome: o, updatedAt: now })
+      .where(and(eq(journalCorrections.entryId, id), eq(journalCorrections.outcome, "open"), inArray(journalCorrections.id, list)));
+  const fixed = ids("self-fixed");
+  const revealed = ids("revealed");
+  const entry = db
+    .update(journalEntries)
+    .set({ revisedText: result.revisedText, ...(result.revisionNotes !== null ? { revisionNotes: result.revisionNotes } : {}), updatedAt: now })
+    .where(and(eq(journalEntries.id, id), eq(journalEntries.status, "hints")));
+  const marks = [...(fixed.length > 0 ? [mark("self-fixed", fixed)] : []), ...(revealed.length > 0 ? [mark("revealed", revealed)] : [])];
+  await db.batch([entry, ...marks, settleStatus(id, now)]);
+}
+
+/** "答えを見る" on one note: that correction revealed, then the status rule. False when it was not open. */
+export async function revealCorrection(id: string, correctionId: string): Promise<boolean> {
+  const db = getDb();
+  const now = new Date();
+  const [updated] = await db.batch([
+    db
+      .update(journalCorrections)
+      .set({ outcome: "revealed", updatedAt: now })
+      .where(and(eq(journalCorrections.id, correctionId), eq(journalCorrections.entryId, id), eq(journalCorrections.outcome, "open")))
+      .returning({ id: journalCorrections.id }),
+    settleStatus(id, now),
+  ]);
+  return updated.length > 0;
+}
+
+/** Resolve a margin note (or undo it). Resolved notes stay listed under "resolved". */
+export async function setNoteResolved(noteId: string, resolved: boolean): Promise<string | null> {
+  const now = new Date();
+  const [row] = await getDb()
+    .update(journalNotes)
+    .set({ resolvedAt: resolved ? now : null, updatedAt: now })
+    .where(eq(journalNotes.id, noteId))
+    .returning({ entryId: journalNotes.entryId });
+  return row?.entryId ?? null;
+}
+
+export async function getNote(noteId: string): Promise<JournalNoteRow | null> {
+  const [row] = await getDb().select().from(journalNotes).where(eq(journalNotes.id, noteId));
+  return row ?? null;
+}
+
+// ---- The rail --------------------------------------------------------------------------------------
+
+export interface RailEntry {
+  id: string;
+  entryDate: string;
+  medium: JournalMedium;
+  status: JournalStatus;
+  firstLine: string;
+  marks: ReturnType<typeof railMarks>;
+}
+
+export interface RailPage {
+  groups: MonthGroup<RailEntry>[];
+  /** Pass back for the next page; null at the end. */
+  nextCursor: string | null;
+}
+
+/** created_at with microseconds, so the keyset cursor never skips a row created in the same millisecond. */
+const createdAtText = sql<string>`to_char(${journalEntries.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+/**
+ * One page of the rail, newest first (entry_date, created_at, id), grouped by month, with each
+ * entry's first line and marks. `q` filters original_text and natural_text with ILIKE.
+ */
+export async function listRail(opts: { cursor?: RailCursor | null; q?: string | null; limit?: number } = {}): Promise<RailPage> {
+  const db = getDb();
+  const limit = Math.max(1, Math.min(opts.limit ?? RAIL_PAGE_SIZE, 100));
+  const c = opts.cursor;
+  const pattern = opts.q ? likePattern(opts.q) : null;
+  const rows = await db
+    .select({
+      id: journalEntries.id,
+      entryDate: journalEntries.entryDate,
+      medium: journalEntries.medium,
+      status: journalEntries.status,
+      originalText: journalEntries.originalText,
+      transcriptRaw: journalEntries.transcriptRaw,
+      createdAt: createdAtText,
+      usedWellCount: sql<number>`jsonb_array_length(${journalEntries.usedWell})`,
+    })
+    .from(journalEntries)
+    .where(
+      and(
+        c
+          ? sql`(${journalEntries.entryDate}, ${journalEntries.createdAt}, ${journalEntries.id}) < (${c.entryDate}::date, ${c.createdAt}::timestamptz, ${c.id}::uuid)`
+          : undefined,
+        pattern ? or(sql`${journalEntries.originalText} ilike ${pattern}`, sql`${journalEntries.naturalText} ilike ${pattern}`) : undefined,
+      ),
+    )
+    .orderBy(desc(journalEntries.entryDate), desc(journalEntries.createdAt), desc(journalEntries.id))
+    .limit(limit + 1);
+  const page = rows.slice(0, limit);
+  const entries = await withMarks(page);
+  const last = page[page.length - 1];
+  return {
+    groups: groupByMonth(entries),
+    nextCursor: rows.length > limit && last ? encodeRailCursor({ entryDate: last.entryDate, createdAt: last.createdAt, id: last.id }) : null,
+  };
+}
+
+async function withMarks(
+  rows: { id: string; entryDate: string; medium: JournalMedium; status: JournalStatus; originalText: string; transcriptRaw: string | null; usedWellCount: number }[],
+): Promise<RailEntry[]> {
+  if (rows.length === 0) return [];
+  const db = getDb();
+  const ids = rows.map((r) => r.id);
+  const [corrections, praise] = await Promise.all([
+    db
+      .select({ entryId: journalCorrections.entryId, outcome: journalCorrections.outcome, severity: journalCorrections.severity })
+      .from(journalCorrections)
+      .where(inArray(journalCorrections.entryId, ids)),
+    db
+      .select({ entryId: journalNotes.entryId, n: sql<number>`count(*)::int` })
+      .from(journalNotes)
+      .where(and(inArray(journalNotes.entryId, ids), eq(journalNotes.kind, "praise")))
+      .groupBy(journalNotes.entryId),
+  ]);
+  const byEntry = new Map<string, { outcome: CorrectionOutcome; severity: JournalCorrectionRow["severity"] }[]>();
+  for (const x of corrections) byEntry.set(x.entryId, [...(byEntry.get(x.entryId) ?? []), x]);
+  const praiseBy = new Map(praise.map((p) => [p.entryId, Number(p.n)]));
+  return rows.map((r) => {
+    const counts = countCorrections(byEntry.get(r.id) ?? []);
+    const praiseCount = praiseBy.get(r.id) ?? Number(r.usedWellCount ?? 0);
+    return {
+      id: r.id,
+      entryDate: r.entryDate,
+      medium: r.medium,
+      status: r.status,
+      firstLine: firstLine(entryListText(r), 40),
+      marks: railMarks(r.status, { corrections: counts.total, praise: praiseCount, selfFixed: counts.selfFixed }),
+    };
+  });
+}
+
+export interface CalendarMonth {
+  /** "2026-12" */
+  key: string;
+  /** Each day with an entry, and the newest entry that day. */
+  days: { date: string; id: string }[];
+}
+
+/** The mini calendar's filled days for a "YYYY-MM" month. */
+export async function monthCalendar(key: string): Promise<CalendarMonth> {
+  const from = `${key}-01`;
+  const to = `${shiftMonth(key, 1)}-01`;
+  const rows = await getDb()
+    .select({ id: journalEntries.id, entryDate: journalEntries.entryDate })
+    .from(journalEntries)
+    .where(and(gte(journalEntries.entryDate, from), lt(journalEntries.entryDate, to)))
+    .orderBy(asc(journalEntries.entryDate), desc(journalEntries.createdAt));
+  const days: { date: string; id: string }[] = [];
+  for (const r of rows) if (!days.some((d) => d.date === r.entryDate)) days.push({ date: r.entryDate, id: r.id });
+  return { key: monthKey(from), days };
+}
+
+/** The entries either side of one in rail order, for j/k and ←/→. */
+export async function adjacentEntries(entry: { id: string; entryDate: string; createdAt: Date }): Promise<{ newer: string | null; older: string | null }> {
+  const db = getDb();
+  // Microseconds come from the row itself, so the entry never counts as its own neighbour.
+  const self = sql`(select ${journalEntries.entryDate}, ${journalEntries.createdAt}, ${journalEntries.id} from ${journalEntries} where ${journalEntries.id} = ${entry.id})`;
+  const tuple = sql`(${journalEntries.entryDate}, ${journalEntries.createdAt}, ${journalEntries.id})`;
+  const [older, newer] = await Promise.all([
+    db
+      .select({ id: journalEntries.id })
+      .from(journalEntries)
+      .where(sql`${tuple} < ${self}`)
+      .orderBy(desc(journalEntries.entryDate), desc(journalEntries.createdAt), desc(journalEntries.id))
+      .limit(1),
+    db
+      .select({ id: journalEntries.id })
+      .from(journalEntries)
+      .where(sql`${tuple} > ${self}`)
+      .orderBy(asc(journalEntries.entryDate), asc(journalEntries.createdAt), asc(journalEntries.id))
+      .limit(1),
+  ]);
+  return { newer: newer[0]?.id ?? null, older: older[0]?.id ?? null };
+}
+
+export interface Resurfaced {
+  id: string;
+  entryDate: string;
+  daysAgo: number;
+  sentence: string;
+}
+
+/**
+ * The foot line "30日前のあなた": one sentence from a reviewed entry 30 days back, else 7, else
+ * the oldest reviewed entry before today. Null when there is none.
+ */
+export async function resurface(today: string): Promise<Resurfaced | null> {
+  const db = getDb();
+  const reviewed = and(ne(journalEntries.status, "draft"), ne(journalEntries.status, "transcript_review"), ne(journalEntries.originalText, ""));
+  const pick = { id: journalEntries.id, entryDate: journalEntries.entryDate, originalText: journalEntries.originalText };
+  const [d30, d7] = resurfaceDays(today);
+  const near = await db
+    .select(pick)
+    .from(journalEntries)
+    .where(and(reviewed, inArray(journalEntries.entryDate, [d30, d7])))
+    .orderBy(asc(journalEntries.createdAt));
+  const chosen =
+    near.find((r) => r.entryDate === d30) ??
+    near.find((r) => r.entryDate === d7) ??
+    (await db.select(pick).from(journalEntries).where(and(reviewed, lt(journalEntries.entryDate, today))).orderBy(asc(journalEntries.entryDate), asc(journalEntries.createdAt)).limit(1))[0];
+  if (!chosen) return null;
+  const sentence = resurfaceSentence(chosen.originalText);
+  return sentence ? { id: chosen.id, entryDate: chosen.entryDate, daysAgo: daysBetween(chosen.entryDate, today), sentence } : null;
 }
