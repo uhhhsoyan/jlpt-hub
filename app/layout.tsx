@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Klee_One, Zen_Old_Mincho } from "next/font/google";
 import { cookies } from "next/headers";
 import "./globals.css";
 import { AppShell } from "./_shell/app-shell";
@@ -16,6 +16,27 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+});
+
+// The journal's two voices (docs/plans/11-journal-v2.md, "Type"): Klee One for the learner's
+// own text and the date, Zen Old Mincho for the tutor. next/font lists no `japanese` subset,
+// but the CSS it self-hosts keeps Google's numbered unicode-range slices for the CJK glyphs
+// (verified in SETUP.md, "Journal fonts"); `preload: false` because only the journal uses
+// them and the browser fetches just the slices a page needs.
+const kleeOne = Klee_One({
+  variable: "--font-klee",
+  weight: ["400", "600"],
+  subsets: ["latin"],
+  preload: false,
+  display: "swap",
+});
+
+const zenOldMincho = Zen_Old_Mincho({
+  variable: "--font-mincho",
+  weight: ["400", "500", "700"],
+  subsets: ["latin"],
+  preload: false,
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -50,7 +71,7 @@ export default async function RootLayout({
       data-theme="light"
       data-appearance="light"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${kleeOne.variable} ${zenOldMincho.variable} h-full antialiased`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />

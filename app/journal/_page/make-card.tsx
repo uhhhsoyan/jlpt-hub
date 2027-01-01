@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { draftJournalCard, saveJournalCard, type CardDraft } from "../cards/actions";
 import { CardFieldsEditor } from "../cards/card-fields";
-import { ErrorBox, PRIMARY_BUTTON, SECONDARY_BUTTON } from "../ui";
+import { PAPER_LABEL, PAPER_LINK, PAPER_PRIMARY, PAPER_QUIET, PaperError } from "../ui";
 
 interface MakeCardProps {
   entryId: string;
@@ -14,6 +14,8 @@ interface MakeCardProps {
   natural?: { text: string; reading: string | null; gloss: string | null };
   /** Cards already saved from this correction (or from the natural version). */
   saved: number;
+  /** False while other notes are still hints: cards open once the whole entry is revealed. */
+  enabled?: boolean;
 }
 
 type State =
@@ -22,12 +24,12 @@ type State =
   | { kind: "form"; draft: CardDraft; note: string | null; error: string | null };
 
 /**
- * "Make a card": an output card (English prompt → this Japanese) from one correction's
- * corrected sentence or from the natural version. A correction's form is prefilled by the
- * `cardify` model call; the natural version's from its stored reading and gloss, hint left
- * for him. Every field stays editable, and a failed call still opens the form.
+ * カード: an output card (English prompt → this Japanese) from one correction's corrected
+ * sentence or from the natural version. A correction's form is prefilled by the `cardify`
+ * model call; the natural version's from its stored reading and gloss, hint left for him.
+ * Every field stays editable, and a failed call still opens the form.
  */
-export function MakeCard({ entryId, correctionId, natural, saved: initialSaved }: MakeCardProps) {
+export function MakeCard({ entryId, correctionId, natural, saved: initialSaved, enabled = true }: MakeCardProps) {
   const [state, setState] = useState<State>({ kind: "idle" });
   const [saved, setSaved] = useState(initialSaved);
   const [pending, startTransition] = useTransition();
@@ -68,21 +70,22 @@ export function MakeCard({ entryId, correctionId, natural, saved: initialSaved }
 
   if (state.kind !== "form") {
     return (
-      <div className="flex flex-wrap items-center gap-3 text-xs">
+      <span className="inline-flex items-center gap-2">
         <button
           type="button"
           onClick={open}
-          disabled={state.kind === "drafting"}
-          className="font-semibold text-indigo-600 hover:underline disabled:opacity-60 dark:text-indigo-400"
+          disabled={state.kind === "drafting" || !enabled}
+          title={enabled ? "Make an output card from this" : "Cards open once every note is settled"}
+          className={PAPER_LINK}
         >
-          {state.kind === "drafting" ? "Making the card…" : saved > 0 ? "Make another card" : "Make a card"}
+          {state.kind === "drafting" ? "カード…" : saved > 0 ? "もう一枚" : "カード"}
         </button>
         {saved > 0 && (
-          <Link href="/journal/cards" className="text-emerald-700 hover:underline dark:text-emerald-400">
-            ✓ {saved} card{saved === 1 ? "" : "s"} saved
+          <Link href="/journal/cards" className="text-[12px] text-moss hover:underline">
+            ✓ {saved}
           </Link>
         )}
-      </div>
+      </span>
     );
   }
 
@@ -109,21 +112,21 @@ function CardForm({
         e.preventDefault();
         onSave(draft);
       }}
-      className="flex flex-col gap-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20"
+      className="flex w-full basis-full flex-col gap-3 rounded-xl border border-ink/15 bg-paper-3 p-3"
     >
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">New output card</p>
+      <p className={PAPER_LABEL}>New output card</p>
       {state.error && (
-        <ErrorBox>
+        <PaperError>
           <p>{state.error}</p>
-        </ErrorBox>
+        </PaperError>
       )}
-      {state.note && <p className="text-xs text-neutral-500 dark:text-neutral-400">{state.note}</p>}
+      {state.note && <p className="text-xs text-ink-soft">{state.note}</p>}
       <CardFieldsEditor draft={draft} set={set} />
       <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={pending} className={PRIMARY_BUTTON}>
+        <button type="submit" disabled={pending} className={PAPER_PRIMARY}>
           {pending ? "Saving…" : "Save card"}
         </button>
-        <button type="button" onClick={onCancel} disabled={pending} className={SECONDARY_BUTTON}>
+        <button type="button" onClick={onCancel} disabled={pending} className={PAPER_QUIET}>
           Cancel
         </button>
       </div>

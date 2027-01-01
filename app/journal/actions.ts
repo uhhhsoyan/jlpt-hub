@@ -5,10 +5,8 @@ import { requireActionSession } from "@/lib/auth";
 import { DEFAULT_MODEL } from "@/lib/models";
 import {
   applyChecks,
-  applyRecheck,
   autosaveDraft as storeAutosave,
   closeEntry,
-  createDraft,
   createHandwrittenDraft,
   deleteEntry,
   ensureTodayDraft,
@@ -21,8 +19,6 @@ import {
   revealAll as storeRevealAll,
   revealCorrection as storeRevealCorrection,
   saveAttempt,
-  saveDraft,
-  saveRevision,
   saveTranscriptEdit,
   setCorrectionOutcome,
   setNoteResolved,
@@ -46,7 +42,6 @@ import {
   isConfidence,
   isQueueable,
   isUnchangedAttempt,
-  isUnchangedRevision,
   MAX_ATTEMPT_CHARS,
   MAX_ENTRY_CHARS,
   MAX_INTENT_CHARS,
@@ -56,7 +51,7 @@ import {
   recheckOutcomes,
 } from "@/lib/journal-core";
 import type { CorrectionConfidence } from "@/lib/types";
-import { recheck, recheckRevision, review, reviewPromptVersion, transcribe, type ReviewOptions } from "@/lib/journal-feedback";
+import { recheck, review, reviewPromptVersion, transcribe, type ReviewOptions } from "@/lib/journal-feedback";
 import { loadImageAsBase64 } from "@/lib/image-fetch";
 import { resolveTags } from "@/lib/resolve-items";
 import { deleteStoredFiles } from "@/lib/storage";
@@ -91,56 +86,6 @@ function revalidateEntry(id: string) {
   revalidatePath("/journal");
   revalidatePath(`/journal/${id}`);
   revalidatePath("/");
-}
-
-/** Save a draft: creates it when `id` is null. */
-export async function saveJournalDraft(id: string | null, fields: DraftFields): Promise<EntryResult> {
-  await requireActionSession();
-  const input = cleanDraft(fields);
-  if (typeof input === "string") return { ok: false, error: input, id };
-  try {
-    if (id === null) {
-      const newId = await createDraft(input);
-      revalidatePath("/journal");
-      return { ok: true, id: newId };
-    }
-    if (!(await saveDraft(id, input))) return { ok: false, error: "This entry is no longer a draft. Reload the page.", id };
-    revalidateEntry(id);
-    return { ok: true, id };
-  } catch (e) {
-    return { ok: false, error: humanize(e), id };
-  }
-}
-
-/**
- * "Get feedback": saves the draft (creating it when `id` is null), then runs `review` and
- * stores the result. On a failed call the draft is kept and its id returned, so the form can
- * retry against the same entry.
- */
-export async function getJournalFeedback(id: string | null, fields: DraftFields): Promise<EntryResult> {
-  await requireActionSession();
-  const input = cleanDraft(fields);
-  if (typeof input === "string") return { ok: false, error: input, id };
-
-  let entryId = id;
-  try {
-    if (entryId === null) {
-      entryId = await createDraft(input);
-    } else if (!(await saveDraft(entryId, input))) {
-      return { ok: false, error: "This entry is no longer a draft. Reload the page.", id: entryId };
-    }
-  } catch (e) {
-    return { ok: false, error: humanize(e), id: entryId };
-  }
-
-  try {
-    await runReview(entryId, input);
-    revalidateEntry(entryId);
-    return { ok: true, id: entryId };
-  } catch (e) {
-    revalidatePath("/journal");
-    return { ok: false, error: humanize(e), id: entryId };
-  }
 }
 
 /**
@@ -288,75 +233,6 @@ export async function confirmJournalTranscript(id: string, fields: DraftFields):
   }
 }
 
-/**
- * "Check my fixes": saves the revision, runs `recheck` over the open corrections and moves
- * the entry to `revealed`. A revision that changes nothing skips the model call: nothing was
- * fixed, so every open correction is revealed.
- */
-export async function checkJournalFixes(id: string, revisedRaw: string): Promise<ActionResult> {
-  await requireActionSession();
-  const revised = (revisedRaw ?? "").replace(/\r\n/g, "\n").trim();
-  if (!revised) return { ok: false, error: "The revision is empty. Edit your text, or use “Just show me”." };
-  if (revised.length > MAX_ENTRY_CHARS) return { ok: false, error: `Keep the revision under ${MAX_ENTRY_CHARS} characters.` };
-  try {
-    const found = await getEntry(id);
-    if (!found) return { ok: false, error: "That entry no longer exists." };
-    const { entry, corrections } = found;
-    assertTransition(entry.status, "revealed", entry.medium);
-    await saveRevision(id, revised);
-
-    const open = corrections.filter((c) => c.outcome === "open");
-    if (open.length === 0 || isUnchangedRevision(entry.originalText, revised)) {
-      await applyRecheck(id, revised, recheckOutcomes(open, []), []);
-      revalidateEntry(id);
-      return { ok: true };
-    }
-
-    const result = await recheckRevision(
-      entry.originalText,
-      open.map((c) => ({ position: c.position, quote: c.quote, fix: c.fix, explanation: c.explanation })),
-      revised,
-    );
-    await applyRecheck(id, revised, recheckOutcomes(open, result.verdicts), result.newErrors);
-    revalidateEntry(id);
-    return { ok: true };
-  } catch (e) {
-    revalidatePath(`/journal/${id}`);
-    return { ok: false, error: humanize(e) };
-  }
-}
-
-/** "Just show me": reveal every open correction without a self-correction round. */
-export async function revealJournalEntry(id: string): Promise<ActionResult> {
-  await requireActionSession();
-  try {
-    const entry = await getEntryRow(id);
-    if (!entry) return { ok: false, error: "That entry no longer exists." };
-    assertTransition(entry.status, "revealed", entry.medium);
-    await storeRevealAll(id);
-    revalidateEntry(id);
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: humanize(e) };
-  }
-}
-
-/** Dismiss a correction the reviewer got wrong (or undo it). Revealed entries only. */
-export async function setJournalCorrectionDismissed(correctionId: string, dismissed: boolean): Promise<ActionResult> {
-  await requireActionSession();
-  try {
-    const correction = await getCorrection(correctionId);
-    if (!correction) return { ok: false, error: "That correction no longer exists." };
-    const entry = await getEntryRow(correction.entryId);
-    if (!entry || entry.status !== "revealed") return { ok: false, error: "Corrections can be dismissed only while the entry is revealed." };
-    await setCorrectionOutcome(correctionId, dismissed ? "dismissed" : "revealed");
-    revalidateEntry(entry.id);
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: humanize(e) };
-  }
-}
-
 export type QueueWordResult = { ok: true; text: string; created: boolean } | { ok: false; error: string };
 
 /** "Queue this word": the correction's fix (and its reading) into the vocab queue, labelled with the entry. */
@@ -367,8 +243,10 @@ export async function queueJournalWord(correctionId: string): Promise<QueueWordR
     if (!correction) return { ok: false, error: "That correction no longer exists." };
     if (!isQueueable(correction)) return { ok: false, error: "Only a gap or a vocabulary correction can be queued." };
     const entry = await getEntryRow(correction.entryId);
-    if (!entry || (entry.status !== "revealed" && entry.status !== "closed")) {
-      return { ok: false, error: "Reveal the entry first." };
+    if (!entry) return { ok: false, error: "That entry no longer exists." };
+    // Per-note reveals (plan 11): a settled correction can be queued while the rest are still hints.
+    if (correction.outcome === "open" || entry.status === "draft" || entry.status === "transcript_review") {
+      return { ok: false, error: "See the answer first." };
     }
     const result = await queueVocab(
       [{ text: correction.fix, reading: correction.fixReading, context: correction.quote }],

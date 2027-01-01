@@ -271,6 +271,25 @@ stored as margin notes in `journal_notes` (kind `praise`; the `used_well` jsonb 
 written as a mirror for the report and the connector). `npm run db:push` is additive: three
 columns and the `journal_notes` table.
 
+The page: `/journal` opens on today (a blank dated page, or today's entry in whatever mode it
+is in), `/journal/<id>` is one entry in the same frame, and `/journal/archive` is the archive
+(on a wide screen it is the rail on the left). `/journal/new` now only serves the photo path
+(`?mode=photo`, the camera glyph on today's page). Components live in `app/journal/_page/`,
+the paper tokens at the end of `app/themes.css` and the page CSS in `app/journal-paper.css`.
+The prototypes the page follows are in `docs/design/journal-v2/`.
+
+### Journal fonts
+
+The learner's text and the dates are set in Klee One (400/600), the tutor's voice in Zen Old
+Mincho (400/500/700), both from `next/font/google` in `app/layout.tsx` (`--font-klee`,
+`--font-mincho`; `preload: false`, `display: swap`). No `japanese` subset is needed:
+next/font keeps Google's CJK `unicode-range` slices, so a page downloads only the slices for
+the characters it shows. Verified at build time (the CSS has ~200 CJK slice faces per family,
+e.g. ranges with U+4E00) and in the dev server (the slice holding 日 comes back as a woff2 for
+both families). If a future Next.js drops the slices, the fallback is a Google Fonts
+`<link>` in the layout with `display=swap`; the classes `.j-klee` and `.j-mincho` fall back to
+the system serif in the meantime.
+
 ## Feedback inbox
 
 At the end of a study conversation the claude.ai chat compiles a feedback handoff (sessions

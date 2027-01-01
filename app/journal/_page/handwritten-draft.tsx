@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { retryJournalTranscription } from "../actions";
-import { ErrorBox, PRIMARY_BUTTON } from "../ui";
+import { PAPER_PRIMARY, PaperError } from "../ui";
 import { EntryPhotos } from "./entry-photos";
 
 /**
@@ -29,23 +29,23 @@ export function HandwrittenDraft({ id, imagePaths, intent }: { id: string; image
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-sm text-neutral-600 dark:text-neutral-300">Your photos are saved, but they haven&apos;t been read yet.</p>
+    <div className="flex flex-col gap-4 pt-4">
+      <p className="text-sm text-ink-soft">Your photos are saved, but they haven&apos;t been read yet.</p>
       <EntryPhotos paths={imagePaths} variant="panel" />
-      {intent && <p className="text-xs text-neutral-500 dark:text-neutral-400">Meant: {intent}</p>}
+      {intent && <p className="text-xs text-ink-soft">Meant: {intent}</p>}
       <div>
-        <button type="button" onClick={onTranscribe} disabled={busy || imagePaths.length === 0} className={PRIMARY_BUTTON}>
+        <button type="button" onClick={onTranscribe} disabled={busy || imagePaths.length === 0} className={PAPER_PRIMARY}>
           {busy ? "Reading your page…" : "Transcribe"}
         </button>
       </div>
-      {busy && <p role="status" className="text-xs text-neutral-500 dark:text-neutral-400">Reading the page usually takes under a minute.</p>}
+      {busy && <p role="status" className="text-xs text-ink-soft">Reading the page usually takes under a minute.</p>}
       {error && (
-        <ErrorBox>
+        <PaperError>
           <p>{error}</p>
           <button type="button" onClick={onTranscribe} disabled={busy} className="self-start font-semibold underline">
             Try again
           </button>
-        </ErrorBox>
+        </PaperError>
       )}
     </div>
   );
